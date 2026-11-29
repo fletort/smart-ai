@@ -1,0 +1,78 @@
+// For format details, see https://aka.ms/devcontainer.json. For config options, see the
+// README at: https://github.com/devcontainers/templates/tree/main/src/python
+{
+  "name": "Python 3",
+  // Or use a Dockerfile or Docker Compose file. More info: https://containers.dev/guide/dockerfile
+  "image": "mcr.microsoft.com/devcontainers/python:3-3.14-trixie",
+  "features": {
+    // Installs Poetry in an isolated environment (via pipx).
+    "ghcr.io/devcontainers-extra/features/poetry:2": {},
+    // Installs Node.js & npm (required for Prettier & markdownlint-cli2)
+    // Note: the official Node feature bundles 'dbaeumer.vscode-eslint' extension by default (and 'ms-vscode.js-debug-companion' locally)
+    "ghcr.io/devcontainers/features/node:2.1.2": {},
+    // Install github-cli (needed to provide GH_TOKEN to zizmor)
+    "ghcr.io/devcontainers/features/github-cli:1.1.3": {}
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        // -- PYTHON
+        // Official extension for Python language support
+        // (includes: ms-python.vscode-pylance, ms-python.debugpy, ms-python.vscode-python-envs)
+        // note: the base python devcontainer image also pre-installs ms-python.autopep8
+        "ms-python.python",
+        // Python Poetry support for VS Code to manage Poetry commands
+        "zeshuaro.vscode-python-poetry",
+        // Support for the Ruff linter and formatter for Python
+        "charliermarsh.ruff",
+        // Type checking support for Python files using Mypy
+        "ms-python.mypy-type-checker",
+
+        // -- YAML & CI/CD
+        // YAML language support with built-in schema validation
+        "redhat.vscode-yaml",
+        // Syntax highlighting, schema validation, and workflow management for GitHub Actions
+        "GitHub.vscode-github-actions",
+        // Static checker for GitHub Actions workflow files (automatically installs 'fnando.linter' as a dependency)
+        "arahata.linter-actionlint",
+        // Security audit and static analysis for GitHub Actions workflows
+        "zizmor.zizmor-vscode",
+
+        // -- MARKDOWN
+        // Productivity tools, keyboard shortcuts, and table of contents for Markdown
+        "yzhang.markdown-all-in-one",
+        // Markdown style and syntax linter
+        "DavidAnson.vscode-markdownlint",
+
+        // -- GENERIC FORMATTER
+        // Opinionated code formatter for JSON, Markdown, and other web formats
+        "esbenp.prettier-vscode"
+      ],
+      "settings": {}
+    }
+  },
+  "mounts": [
+    // --- CORPORATE TLS / PROXY CERTIFICATE CONFIGURATION ---
+    // Mounts the host's (WSL/Linux) CA certificate bundle as read-only inside the container.
+    // Prerequisite behind a TLS inspection proxy (e.g., Zscaler): corporate root/intermediate
+    // certificates must be added to /usr/local/share/ca-certificates/ on the host and indexed
+    // via `sudo update-ca-certificates`.
+    "source=/etc/ssl/certs/ca-certificates.crt,target=/etc/ssl/certs/ca-certificates.crt,type=bind,readonly"
+  ],
+  // Instructs Node.js (VS Code Server & extension downloads), Python (Poetry/pip), and cURL
+  // to trust the mounted system CA bundle.
+  "containerEnv": {
+    "NODE_EXTRA_CA_CERTS": "/etc/ssl/certs/ca-certificates.crt",
+    "REQUESTS_CA_BUNDLE": "/etc/ssl/certs/ca-certificates.crt",
+    "SSL_CERT_FILE": "/etc/ssl/certs/ca-certificates.crt"
+  },
+  // Install shellcheck as in github ubuntu image to have shellcheck error support
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y shellcheck",
+  // Keep dependencies in sync whenever the container (re)starts.
+  // Always enable left hook installation after container start
+  "postStartCommand": "poetry sync --no-interaction --no-ansi && npm install && poetry run lefthook install"
+  // Use 'forwardPorts' to make a list of ports inside the container available locally.
+  // "forwardPorts": [],
+  // Uncomment to connect as root instead. More info: https://aka.ms/dev-containers-non-root.
+  // "remoteUser": "root"
+}

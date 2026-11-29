@@ -1,0 +1,26 @@
+[project]
+name = "smart-ai"
+version = "0.1.0"
+description = "GitHub-native agentic orchestration framework"
+packages = [{ include = "smart_ai", from = "src" }]
+authors = [
+    {name = "Fabien Letort"}
+]
+requires-python = ">=3.14,<4.0"
+dependencies = [
+]
+
+
+[build-system]
+requires = ["poetry-core>=2.0.0,<3.0.0"]
+build-backend = "poetry.core.masonry.api"
+
+[dependency-groups]
+dev = [
+    "ruff (>=0.17.6,<0.18.0)",
+    "mypy (>=2.4.1,<3.0.0)",
+    "codespell (>=2.4.3,<3.0.0)",
+    "lefthook (>=2.2.4,<3.0.0)",
+    "zizmor (>=1.33.1,<2.0.0)",
+    "actionlint-py (>=1.7.12.25,<2.0.0.0)"
+]

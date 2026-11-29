@@ -1,0 +1,44 @@
+{
+  // Python & Poetry environment
+  "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
+  "python.terminal.useEnvFile": true,
+  "python-envs.defaultEnvManager": "ms-python.python:poetry",
+  "python-envs.defaultPackageManager": "ms-python.python:poetry",
+  "python.terminal.activateEnvironment": true,
+  "python-envs.terminal.autoActivationType": "shellStartup",
+
+  // Static analysis (Mypy)
+  "mypy-type-checker.importStrategy": "fromEnvironment",
+
+  // Global formatting
+  "editor.formatOnSave": true,
+
+  // Python: Ruff format + auto-fix + import sorting
+  "[python]": {
+    "editor.defaultFormatter": "charliermarsh.ruff",
+    "editor.codeActionsOnSave": {
+      "source.fixAll.ruff": "explicit",
+      "source.organizeImports.ruff": "explicit"
+    }
+  },
+
+  // Markdown: Prettier format + Markdownlint auto-fix
+  "[markdown]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode",
+    "editor.codeActionsOnSave": {
+      "source.fixAll.markdownlint": "explicit"
+    }
+  },
+  "linter-actionlint.executablePath": "${workspaceFolder}/.venv/bin/actionlint",
+
+  // YAML, JSON & JSONC: Prettier format
+  "[yaml]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode"
+  },
+  "[json]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode"
+  },
+  "[jsonc]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode"
+  }
+}
