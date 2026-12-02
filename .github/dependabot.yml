@@ -6,87 +6,87 @@
 
 version: 2
 updates:
-  - package-ecosystem: "devcontainers"
-    directory: "/"
+  - package-ecosystem: 'devcontainers'
+    directory: '/'
     schedule:
       interval: weekly
     cooldown:
       default-days: 7
     labels:
-      - "dependencies"
-      - "devcontainer"
+      - 'dependencies'
+      - 'devcontainer'
 
-  - package-ecosystem: "github-actions"
-    directory: "/"
+  - package-ecosystem: 'github-actions'
+    directory: '/'
     schedule:
-      interval: "weekly"
+      interval: 'weekly'
     groups:
       github-actions:
         patterns:
-          - "*"
+          - '*'
     labels:
-      - "dependencies"
-      - "ci"
+      - 'dependencies'
+      - 'ci'
 
-  - package-ecosystem: "pip"
-    directory: "/"
+  - package-ecosystem: 'pip'
+    directory: '/'
     schedule:
-      interval: "weekly"
+      interval: 'weekly'
 
     open-pull-requests-limit: 10
 
     groups:
       dev-low-risk:
         patterns:
-          - "pytest"
-          - "ruff"
-          - "mypy"
-          - "black"
-          - "isort"
-          - "codespell"
-          - "lefthook"
+          - 'pytest'
+          - 'ruff'
+          - 'mypy'
+          - 'black'
+          - 'isort'
+          - 'codespell'
+          - 'lefthook'
         update-types:
-          - "patch"
-          - "minor"
+          - 'patch'
+          - 'minor'
 
       core-low-risk:
         patterns:
-          - "*"
+          - '*'
         exclude-patterns:
-          - "pytest"
-          - "ruff"
-          - "mypy"
-          - "black"
-          - "isort"
-          - "codespell"
-          - "lefthook"
+          - 'pytest'
+          - 'ruff'
+          - 'mypy'
+          - 'black'
+          - 'isort'
+          - 'codespell'
+          - 'lefthook'
         update-types:
-          - "patch"
-          - "minor"
+          - 'patch'
+          - 'minor'
 
       major-updates:
         patterns:
-          - "*"
+          - '*'
         update-types:
-          - "major"
+          - 'major'
 
     allow:
-      - dependency-type: "direct"
+      - dependency-type: 'direct'
 
     labels:
-      - "dependencies"
-      - "python"
+      - 'dependencies'
+      - 'python'
 
     versioning-strategy: increase
 
-  - package-ecosystem: "npm"
-    directory: "/"
+  - package-ecosystem: 'npm'
+    directory: '/'
     schedule:
-      interval: "weekly"
+      interval: 'weekly'
     groups:
       npm-tools:
         patterns:
-          - "*"
+          - '*'
     labels:
-      - "dependencies"
-      - "npm"
+      - 'dependencies'
+      - 'npm'
