@@ -2,14 +2,19 @@
 name = "smart-ai"
 version = "0.1.0"
 description = "GitHub-native agentic orchestration framework"
-packages = [{ include = "smart_ai", from = "src" }]
 authors = [
     {name = "Fabien Letort"}
 ]
 requires-python = ">=3.14,<4.0"
 dependencies = [
+    "pyyaml>=6.0.2,<7.0.0",
 ]
 
+# Poetry-specific configuration. The `[project]` table above stays standard
+# PEP 621; the package layout (`src/`) and its bundled package data
+# (`src/smart_ai/defaults/`) are declared here.
+[tool.poetry]
+packages = [{ include = "smart_ai", from = "src" }]
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
@@ -22,5 +27,10 @@ dev = [
     "codespell (>=2.4.3,<3.0.0)",
     "lefthook (>=2.2.4,<3.0.0)",
     "zizmor (>=1.33.1,<2.0.0)",
-    "actionlint-py (>=1.7.12.25,<2.0.0.0)"
+    "actionlint-py (>=1.7.12.25,<2.0.0.0)",
+    "pytest (>=8.0.0,<10.0.0)",
+    "types-PyYAML (>=6.0.12,<7.0.0)"
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,23 @@
+# Smart-AI reference configuration.
+#
+# Copy this file to `.smartai/config.yaml` in your repository and override only
+# the keys you need. Local values are deep-merged over these bundled defaults,
+# so partial overrides keep every unspecified key.
+
+llm:
+  # Inference provider. `openrouter` is the only provider supported in v1.
+  provider: openrouter
+  # Model slug sent to the provider (OpenRouter identifies models as
+  # `vendor/model`). Kept as a low-cost default for small refinement tasks.
+  model: openai/gpt-4o-mini
+  # Sampling temperature applied to every completion request.
+  temperature: 0.2
+
+refinement:
+  # When `false`, a refined issue is routed to `status:needs-human-review`
+  # before triage. When `true`, refined issues with a valid size skip straight
+  # to `status:needs-triage`.
+  auto_approve: false
+  # Template mode: `default` (bundled template), `free` (no template), or a
+  # path to a custom template file such as `.smartai/templates/technical_spec.md`.
+  template: default

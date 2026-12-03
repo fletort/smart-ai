@@ -14,15 +14,16 @@ and Python.
    (`httpx`, `PyYAML`, `pydantic`, GitHub CLI `gh`) rather than bloated agentic frameworks (no
    LangChain).
 4. **Centralized Governance:** Never hardcode model names, API endpoints, or size thresholds in
-   scripts. All rules must be dynamically read from `.ai/config.yaml`.
+   scripts. All rules must be dynamically read from `.smartai/config.yaml`.
 
 ## Dogfooding & Self-Hosting Boundaries
 
 - **Context Separation:** Smart-AI builds itself. Strictly distinguish between the **framework
   codebase** you are editing (`src/smart_ai/`) and the **live operational workflows** running this
-  repository (`.github/workflows/`, `.ai/config.yaml`).
-- **Self-Protection:** Never modify live `.github/workflows/` or `.ai/config.yaml` unless explicitly
-  instructed by the issue specification, as breaking them will halt the automated pipeline.
+  repository (`.github/workflows/`, `.smartai/config.yaml`).
+- **Self-Protection:** Never modify live `.github/workflows/` or `.smartai/config.yaml` unless
+  explicitly instructed by the issue specification, as breaking them will halt the automated
+  pipeline.
 - **Eat Your Own Dogfood:** Any new feature implemented in `src/smart_ai/` must remain generic and
   configuration-driven—never hardcode Smart-AI repository specifics inside the core Python package.
 
