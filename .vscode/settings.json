@@ -9,6 +9,11 @@
 
   // Static analysis (Mypy)
   "mypy-type-checker.importStrategy": "fromEnvironment",
+  "linter.linters": {
+    "pylint": {
+      "enabled": false // disable pylint detected by fnando.linter
+    }
+  },
 
   // Global formatting
   "editor.formatOnSave": true,
@@ -30,6 +35,7 @@
     }
   },
   "linter-actionlint.executablePath": "${workspaceFolder}/.venv/bin/actionlint",
+  "zizmor.executablePath": ".venv/bin/zizmor",
 
   // YAML, JSON & JSONC: Prettier format
   "[yaml]": {
