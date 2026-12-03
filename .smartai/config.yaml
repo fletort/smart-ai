@@ -1,0 +1,11 @@
+# Smart-AI dogfooding configuration (this repository builds itself).
+# Local values are deep-merged over `src/smart_ai/defaults/config.example.yaml`.
+
+llm:
+  provider: openrouter
+  model: openai/gpt-4o-mini
+  temperature: 0.2
+
+refinement:
+  auto_approve: false
+  template: default
