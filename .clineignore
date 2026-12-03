@@ -1,0 +1,13 @@
+.env
+.env.*
+*.pem
+id_rsa*
+.aws/
+.gcloud/
+.git/
+.github/
+node_modules/
+npm-debug.log
+.devcontainer/
+Dockerfile
+docker-compose.yml

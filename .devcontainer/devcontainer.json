@@ -46,7 +46,11 @@
 
         // -- GENERIC FORMATTER
         // Opinionated code formatter for JSON, Markdown, and other web formats
-        "esbenp.prettier-vscode"
+        "esbenp.prettier-vscode",
+
+        // -- AI LLM CHAT
+        // CLINE EXTENSION (https://fast.io/resources/how-to-run-cline-in-docker-sandbox/)
+        "saoudrizwan.claude-dev"
       ],
       "settings": {}
     }
@@ -57,7 +61,9 @@
     // Prerequisite behind a TLS inspection proxy (e.g., Zscaler): corporate root/intermediate
     // certificates must be added to /usr/local/share/ca-certificates/ on the host and indexed
     // via `sudo update-ca-certificates`.
-    "source=/etc/ssl/certs/ca-certificates.crt,target=/etc/ssl/certs/ca-certificates.crt,type=bind,readonly"
+    "source=/etc/ssl/certs/ca-certificates.crt,target=/etc/ssl/certs/ca-certificates.crt,type=bind,readonly",
+    // CLINE global configuration: skills, providers, mcp, ...
+    "source=cline-smartai-config,target=/home/vscode/.cline,type=volume"
   ],
   // Instructs Node.js (VS Code Server & extension downloads), Python (Poetry/pip), and cURL
   // to trust the mounted system CA bundle.
@@ -67,7 +73,7 @@
     "SSL_CERT_FILE": "/etc/ssl/certs/ca-certificates.crt"
   },
   // Install shellcheck as in github ubuntu image to have shellcheck error support
-  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y shellcheck",
+  "postCreateCommand": "pipx uninstall pipenv && sudo chown -R vscode:vscode /home/vscode/.cline && sudo apt-get update && sudo apt-get install -y shellcheck",
   // Keep dependencies in sync whenever the container (re)starts.
   // Always enable left hook installation after container start
   "postStartCommand": "poetry sync --no-interaction --no-ansi && npm install && poetry run lefthook install"
