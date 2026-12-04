@@ -14,7 +14,8 @@ and Python.
    (`httpx`, `PyYAML`, `pydantic`, GitHub CLI `gh`) rather than bloated agentic frameworks (no
    LangChain).
 4. **Centralized Governance:** Never hardcode model names, API endpoints, or size thresholds in
-   scripts. All rules must be dynamically read from `.smartai/config.yaml`.
+   scripts. All rules must dynamically read from `.smartai/config.yaml` (falling back to bundled
+   package defaults in `src/smart_ai/defaults/`).
 
 ## Dogfooding & Self-Hosting Boundaries
 
@@ -31,7 +32,23 @@ and Python.
 
 - **Runtime:** Python 3.11+ executable natively inside GitHub Actions runners (managed via `uv` or
   `pip` with `pyproject.toml`).
+- **Automated Linting & Formatting (Lefthook):** Do **not** run linters or formatters (`ruff`,
+  `prettier`, etc.) manually via shell commands. Ensure Git hooks are active via `lefthook install`;
+  formatting and lint checks execute automatically on `git commit` (focus manual runs on `pytest`).
 - **Observability:** Every workflow step must output clear logs detailing the selected model,
   estimated token cost, and state transitions performed.
 - **Atomic Changes:** Keep Pull Requests small, focused on a single issue, and accompanied by
   `pytest` unit tests for deterministic logic.
+
+## Git Branching & Commit Strategy
+
+- **Base Branch:** Standard atomic tasks (`size <= max_dev_size`) branch off and target `develop`.
+- **Epic Integration Branches:** When an Epic (`size > max_dev_size`) is split into sub-issues,
+  create an integration branch (`epic/<issue-id>-<slug>`) from `develop`. All sub-issue PRs must
+  target this Epic branch, which is merged into `develop` only once all sub-issues are completed.
+- **Conventional Commits:** Follow [Conventional Commits](https://conventionalcommits.org) (`feat:`,
+  `fix:`, `docs:`, `test:`, `refactor:`, `chore:`). Never mix functional code with environment, CI,
+  or editor maintenance (`chore:`) in the same commit.
+- **Linear History (Rebase & Merge):** Clean up WIP commits before review. Use **Rebase and merge**
+  for sub-issue PRs into Epic branches, and consolidate scattered `chore:` commits before using
+  **Rebase and merge** from an Epic branch into `develop`.
