@@ -5,9 +5,11 @@ description = "GitHub-native agentic orchestration framework"
 authors = [
     {name = "Fabien Letort"}
 ]
-requires-python = ">=3.14,<4.0"
+requires-python = ">=3.14,<3.16"
 dependencies = [
     "pyyaml>=6.0.2,<7.0.0",
+    "pygithub>=2.10,<3",
+    "litellm>=1.112,<2",
 ]
 
 # Poetry-specific configuration. The `[project]` table above stays standard
@@ -29,7 +31,9 @@ dev = [
     "zizmor (>=1.33.1,<2.0.0)",
     "actionlint-py (>=1.7.12.25,<2.0.0.0)",
     "pytest (>=8.0.0,<10.0.0)",
-    "types-PyYAML (>=6.0.12,<7.0.0)"
+    "types-PyYAML (>=6.0.12,<7.0.0)",
+    "responses (>=0.26,<0.27)",
+    "respx (>=0.23,<0.24)"
 ]
 
 [tool.pytest.ini_options]
