@@ -12,6 +12,9 @@ llm:
   model: openai/gpt-4o-mini
   # Sampling temperature applied to every completion request.
   temperature: 0.2
+  # Base URL of the provider API. Kept configurable so a repository can point
+  # Smart-AI at a proxy or self-hosted gateway without touching code.
+  api_base: https://openrouter.ai/api/v1
 
 refinement:
   # When `false`, a refined issue is routed to `status:needs-human-review`
