@@ -46,16 +46,25 @@ and Python.
 
 ## Git Branching & Commit Strategy
 
-- **Base Branch:** Standard atomic tasks (`size <= max_dev_size`) branch off and target `develop`.
+- **Base Branch:** Standard atomic tasks (`size <= max_dev_size`) branch off and target the base
+  branch. `develop` is the conventional integration branch; this repository has none and uses `main`
+  instead.
 - **Epic Integration Branches:** When an Epic (`size > max_dev_size`) is split into sub-issues,
-  create an integration branch (`epic/<issue-id>-<slug>`) from `develop`. All sub-issue PRs must
-  target this Epic branch, which is merged into `develop` only once all sub-issues are completed.
+  create an integration branch (`epic/<issue-id>-<slug>`) from the base branch. All sub-issue PRs
+  must target this Epic branch, which is merged into the base branch only once all sub-issues are
+  completed.
 - **Conventional Commits:** Follow [Conventional Commits](https://conventionalcommits.org) (`feat:`,
   `fix:`, `docs:`, `test:`, `refactor:`, `chore:`). Never mix functional code with environment, CI,
   or editor maintenance (`chore:`) in the same commit.
 - **Linear History (Rebase & Merge):** Clean up WIP commits before review. Use **Rebase and merge**
   for sub-issue PRs into Epic branches, and consolidate scattered `chore:` commits before using
-  **Rebase and merge** from an Epic branch into `develop`.
+  **Rebase and merge** from an Epic branch into the base branch.
+- **Always Open the PR:** A task is not delivered until its pull request exists. Once the branch is
+  committed and pushed, open the PR automatically—never wait for a further confirmation. Target the
+  Epic integration branch for sub-issues and the base branch for standard atomic tasks. Use a
+  Conventional Commits title, and a body containing a short summary, the acceptance-criteria
+  checklist, the test evidence (e.g. `pytest` output) and a `Closes #<issue>` line. Use the GitHub
+  CLI (`gh pr create`).
 
 ## Pull Request Collaboration
 
