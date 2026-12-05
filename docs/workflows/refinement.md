@@ -33,7 +33,7 @@ stateDiagram-v2
     state "status:needs-triage" as needs_triage
 
     needs_refinement --> human_review: auto_approve = false OR open questions
-    needs_refinement --> needs_triage: auto_approve = true (with size:*)
+    needs_refinement --> needs_triage: auto_approve = true (no open questions)
     human_review --> needs_triage: Human approves spec
     human_review --> needs_refinement: Human answers questions (re-trigger)
 ```
@@ -59,13 +59,13 @@ override need to be declared, and a repository without `.smartai/` runs on the d
 
 ### `refinement`
 
-| Key                             | Default                      | Description                                                                                                                                            |
-| ------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `refinement.auto_approve`       | `false`                      | When `true`, a spec with a valid size skips manual review and goes straight to `status:needs-triage`. Only the literal boolean `true` enables it.      |
-| `refinement.template`           | `default`                    | Template mode: `default` (bundled template), `free` (no template), or a path to a custom template file such as `.smartai/templates/technical_spec.md`. |
-| `refinement.headings.goal`      | `## Goal`                    | Heading that delimits the issue intent section.                                                                                                        |
-| `refinement.headings.spec`      | `## Technical Specification` | Fallback heading for the generated specification; the resolved template's first H2 takes precedence.                                                   |
-| `refinement.headings.questions` | `## Open Questions`          | Heading of the generated clarification section.                                                                                                        |
+| Key                             | Default                      | Description                                                                                                                                                                                                               |
+| ------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `refinement.auto_approve`       | `false`                      | When `true`, a specification with no open questions skips manual review and goes straight to `status:needs-triage`. Sizing is opportunistic and does not gate the transition. Only the literal boolean `true` enables it. |
+| `refinement.template`           | `default`                    | Template mode: `default` (bundled template), `free` (no template), or a path to a custom template file such as `.smartai/templates/technical_spec.md`.                                                                    |
+| `refinement.headings.goal`      | `## Goal`                    | Heading that delimits the issue intent section.                                                                                                                                                                           |
+| `refinement.headings.spec`      | `## Technical Specification` | Fallback heading for the generated specification; the resolved template's first H2 takes precedence.                                                                                                                      |
+| `refinement.headings.questions` | `## Open Questions`          | Heading of the generated clarification section.                                                                                                                                                                           |
 
 ## Integration modes
 
@@ -124,6 +124,9 @@ Generated content is wrapped between `<!-- smart-ai:refinement:start -->` and
 `<!-- smart-ai:refinement:end -->` markers. Re-runs remove that block and append a fresh one, so the
 section is always replaced rather than duplicated, whatever its heading. Bodies produced before the
 markers existed are still upgraded cleanly through heading-based removal.
+
+Runs targeting the same issue share a `concurrency` group, so overlapping refinements are serialized
+instead of racing on the issue body and its labels; an in-progress mutation is never cancelled.
 
 ## Design decisions
 
