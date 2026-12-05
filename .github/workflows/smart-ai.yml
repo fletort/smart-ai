@@ -1,0 +1,62 @@
+name: Smart-AI
+
+# Master state-machine router for the refinement workflow.
+#
+# Two entry points share a single implementation:
+#   * `issues: [labeled]` — dogfooding: this repository refines its own issues
+#     as soon as the `status:needs-refinement` label is applied.
+#   * `workflow_call` — reuse: any repository can call this workflow to run the
+#     same refinement step against one of its own issues.
+on:
+  issues:
+    types: [labeled]
+  workflow_call:
+    inputs:
+      issue-number:
+        description: Repository number of the issue to refine.
+        required: true
+        type: number
+    secrets:
+      OPENROUTER_API_KEY:
+        description: OpenRouter API key used by the refinement model.
+        required: true
+
+# Least privilege: read the checked-out code, write issue bodies and labels.
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  refine:
+    name: Refine issue
+    runs-on: ubuntu-latest
+    # Run on the refinement label (dogfooding) or unconditionally when called.
+    if: >-
+      github.event_name == 'workflow_call' || github.event.label.name == 'status:needs-refinement'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+
+      - name: Install Smart-AI
+        run: |
+          if [ -f src/smart_ai/workflows/refinement.py ]; then
+            # Dogfooding: the checkout is the Smart-AI source repository.
+            pip install .
+          else
+            # Reusable mode: install the published package in the caller repo.
+            pip install smart-ai
+          fi
+
+      - name: Run refinement
+        env:
+          ISSUE_NUMBER: ${{ inputs.issue-number || github.event.issue.number }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: python -m smart_ai.workflows.refinement
