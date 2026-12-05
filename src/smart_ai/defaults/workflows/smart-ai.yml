@@ -13,6 +13,12 @@
 # file. Both modes are documented in `docs/workflows/refinement.md`.
 name: Smart-AI
 
+# Pin the released Smart-AI version. Bump it deliberately after reviewing the
+# new release, so a compromised or incompatible publication never runs unreviewed
+# with `issues: write` and the OpenRouter secret.
+env:
+  SMART_AI_VERSION: '0.1.0'
+
 on:
   issues:
     types: [labeled]
@@ -43,7 +49,7 @@ jobs:
           python-version: '3.14'
 
       - name: Install Smart-AI
-        run: pip install smart-ai
+        run: pip install "smart-ai==${SMART_AI_VERSION}"
 
       - name: Run refinement
         env:
