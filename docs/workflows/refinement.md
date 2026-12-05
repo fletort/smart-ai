@@ -103,18 +103,20 @@ different reviewed tag or commit.
 
 ### Local copy
 
-Copy the bundled template into your repository and commit it:
+Copy the workflow into your repository and commit it:
 
 ```bash
 mkdir -p .github/workflows
 curl -fsSL \
-  https://raw.githubusercontent.com/fletort/smart-ai/main/src/smart_ai/defaults/workflows/smart-ai.yml \
+  https://raw.githubusercontent.com/fletort/smart-ai/main/.github/workflows/smart-ai.yml \
   -o .github/workflows/smart-ai.yml
 ```
 
-The copied workflow installs Smart-AI from the git ref declared by its `SMART_AI_REF` environment
-constant (via `uv pip install --system`) and triggers directly on the label. Add an
-`OPENROUTER_API_KEY` repository secret, then apply `status:needs-refinement` to an issue.
+It is the same file the reusable mode calls, so the two modes never drift apart. When it runs in
+your repository it installs Smart-AI from the pinned git ref (`v0.1.0` by default; adjust
+`SMART_AI_REF` or the `smart-ai-ref` input to pin another tag or commit) and triggers directly on
+the label. Add an `OPENROUTER_API_KEY` repository secret, then apply `status:needs-refinement` to an
+issue.
 
 ## Clarification loop and re-runs
 
@@ -146,12 +148,13 @@ instead of racing on the issue body and its labels; an in-progress mutation is n
 
 ### Supply chain and pinning
 
-- Reusable callers install Smart-AI from an immutable, pinned git ref (default `v0.1.0`) rather than
-  a moving branch, so a new or compromised revision cannot silently change the router or reach the
-  OpenRouter secret; the ref is bumped deliberately.
-- The integration mode is chosen explicitly from the `issue-number` input: dogfooding installs this
-  repository's own code with `uv pip install --system .`, reusable callers install the pinned git
-  ref. It is never inferred from an incidental file path in the caller's checkout.
+- Reusable callers and local copies install Smart-AI from an immutable, pinned git ref (default
+  `v0.1.0`) rather than a moving branch, so a new or compromised revision cannot silently change the
+  router or reach the OpenRouter secret; the ref is bumped deliberately.
+- The install mode is chosen by repository identity: the Smart-AI source repository
+  (`github.repository == 'fletort/smart-ai'`) runs its own code with `uv pip install --system .`,
+  every other repository installs the pinned git ref. It is never inferred from an incidental file
+  path in the checkout.
 
 ### GitHub client
 
