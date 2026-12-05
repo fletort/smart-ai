@@ -149,8 +149,9 @@ instead of racing on the issue body and its labels; an in-progress mutation is n
   latest publication, so a new or compromised release cannot silently change the router or reach the
   OpenRouter secret; the version is bumped deliberately.
 - The integration mode is chosen explicitly from the `issue-number` input: dogfooding runs this
-  repository's own source, reusable callers install the pinned release. It is never inferred from an
-  incidental file path in the caller's checkout.
+  repository's own source through Poetry (`poetry install` then `poetry run`), reusable callers
+  install the pinned release. It is never inferred from an incidental file path in the caller's
+  checkout.
 
 ### GitHub client
 
