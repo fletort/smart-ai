@@ -30,8 +30,8 @@ and Python.
 
 ## Code & Workflow Conventions
 
-- **Runtime:** Python 3.11+ executable natively inside GitHub Actions runners (managed via Poetry
-  with `pyproject.toml` and `poetry.lock`).
+- **Runtime:** Python 3.11+ executable natively inside GitHub Actions runners (managed via `uv` with
+  `pyproject.toml`).
 - **Automated Linting & Formatting (Lefthook):** Do **not** run linters or formatters (`ruff`,
   `prettier`, etc.) manually via shell commands. Ensure Git hooks are active via `lefthook install`;
   formatting and lint checks execute automatically on `git commit` (focus manual runs on `pytest`).
