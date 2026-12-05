@@ -94,10 +94,11 @@ jobs:
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
 ```
 
-The called workflow installs the published `smart-ai` package and inherits the caller's
-`GITHUB_TOKEN`, so the caller must grant `issues: write` and `contents: read`. Only
-`OPENROUTER_API_KEY` needs to be forwarded explicitly: `secrets.GITHUB_TOKEN` is available to the
-called workflow without declaration.
+The called workflow installs a **pinned** `smart-ai` release (the optional `smart-ai-version` input,
+default `0.1.0`) and inherits the caller's `GITHUB_TOKEN`, so the caller must grant `issues: write`
+and `contents: read`. Only `OPENROUTER_API_KEY` needs to be forwarded explicitly:
+`secrets.GITHUB_TOKEN` is available to the called workflow without declaration. Override
+`smart-ai-version` only to pin a different reviewed release.
 
 ### Local copy
 
@@ -110,8 +111,9 @@ curl -fsSL \
   -o .github/workflows/smart-ai.yml
 ```
 
-The copied workflow runs `pip install smart-ai` and triggers directly on the label. Add an
-`OPENROUTER_API_KEY` repository secret, then apply `status:needs-refinement` to an issue.
+The copied workflow installs the pinned release declared by its `SMART_AI_VERSION` environment
+constant and triggers directly on the label. Add an `OPENROUTER_API_KEY` repository secret, then
+apply `status:needs-refinement` to an issue.
 
 ## Clarification loop and re-runs
 
@@ -140,6 +142,15 @@ instead of racing on the issue body and its labels; an in-progress mutation is n
 - The label guard runs before template resolution, so a non-triggered issue never fails on a missing
   custom template; a custom path that does not exist raises `FileNotFoundError` when the workflow
   actually runs.
+
+### Supply chain and pinning
+
+- Reusable callers install an immutable, pinned `smart-ai` release (default `0.1.0`) rather than the
+  latest publication, so a new or compromised release cannot silently change the router or reach the
+  OpenRouter secret; the version is bumped deliberately.
+- The integration mode is chosen explicitly from the `issue-number` input: dogfooding runs this
+  repository's own source, reusable callers install the pinned release. It is never inferred from an
+  incidental file path in the caller's checkout.
 
 ### GitHub client
 
