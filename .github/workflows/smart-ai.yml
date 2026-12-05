@@ -1,0 +1,80 @@
+name: Smart-AI
+
+# Master state-machine router for the refinement workflow.
+#
+# Two entry points share a single implementation:
+#   * `issues: [labeled]` — dogfooding: this repository refines its own issues
+#     as soon as the `status:needs-refinement` label is applied.
+#   * `workflow_call` — reuse: any repository can call this workflow to run the
+#     same refinement step against one of its own issues.
+on:
+  issues:
+    types: [labeled]
+  workflow_call:
+    inputs:
+      issue-number:
+        description: Repository number of the issue to refine.
+        required: true
+        type: number
+      smart-ai-ref:
+        description: Smart-AI git ref to install (branch, tag or commit; defaults to main).
+        required: false
+        type: string
+    secrets:
+      OPENROUTER_API_KEY:
+        description: OpenRouter API key used by the refinement model.
+        required: true
+
+# Least privilege: read the checked-out code, write issue bodies and labels.
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  refine:
+    name: Refine issue
+    runs-on: ubuntu-latest
+    # Serialize runs per issue without cancelling an in-flight mutation, so two
+    # refinements of the same issue never race on the issue body or its labels.
+    concurrency:
+      group: >-
+        smart-ai-refine-${{ github.repository }}-${{ inputs.issue-number ||
+        github.event.issue.number }}
+      cancel-in-progress: false
+    # Run when called (an issue number is supplied) or on the refinement label.
+    if: >-
+      inputs.issue-number || github.event.label.name == 'status:needs-refinement'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      # The single workflow serves three cases: dogfooding installs this
+      # repository's own code, while reusable callers and local copies install
+      # Smart-AI from a git ref. The default tracks the main branch until a
+      # release tag exists; pin an immutable commit in production.
+      - name: Install Smart-AI (source)
+        if: github.repository == 'fletort/smart-ai'
+        run: uv pip install --system .
+
+      - name: Install Smart-AI (git ref)
+        if: github.repository != 'fletort/smart-ai'
+        env:
+          SMART_AI_REF: ${{ inputs.smart-ai-ref || 'main' }}
+        run: uv pip install --system "git+https://github.com/fletort/smart-ai@${SMART_AI_REF}"
+
+      - name: Run refinement
+        env:
+          ISSUE_NUMBER: ${{ inputs.issue-number || github.event.issue.number }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: python -m smart_ai.workflows.refinement
