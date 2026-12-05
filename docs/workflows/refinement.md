@@ -94,11 +94,12 @@ jobs:
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
 ```
 
-The called workflow installs a **pinned** `smart-ai` release (the optional `smart-ai-version` input,
-default `0.1.0`) and inherits the caller's `GITHUB_TOKEN`, so the caller must grant `issues: write`
-and `contents: read`. Only `OPENROUTER_API_KEY` needs to be forwarded explicitly:
-`secrets.GITHUB_TOKEN` is available to the called workflow without declaration. Override
-`smart-ai-version` only to pin a different reviewed release.
+The called workflow installs Smart-AI from a **pinned git ref** (the optional `smart-ai-ref` input,
+default `v0.1.0`) with `uv pip install --system "git+https://github.com/fletort/smart-ai@<ref>"`,
+and inherits the caller's `GITHUB_TOKEN`, so the caller must grant `issues: write` and
+`contents: read`. Only `OPENROUTER_API_KEY` needs to be forwarded explicitly: `secrets.GITHUB_TOKEN`
+is available to the called workflow without declaration. Override `smart-ai-ref` only to pin a
+different reviewed tag or commit.
 
 ### Local copy
 
@@ -111,9 +112,9 @@ curl -fsSL \
   -o .github/workflows/smart-ai.yml
 ```
 
-The copied workflow installs the pinned release declared by its `SMART_AI_VERSION` environment
-constant and triggers directly on the label. Add an `OPENROUTER_API_KEY` repository secret, then
-apply `status:needs-refinement` to an issue.
+The copied workflow installs Smart-AI from the git ref declared by its `SMART_AI_REF` environment
+constant (via `uv pip install --system`) and triggers directly on the label. Add an
+`OPENROUTER_API_KEY` repository secret, then apply `status:needs-refinement` to an issue.
 
 ## Clarification loop and re-runs
 
@@ -145,13 +146,12 @@ instead of racing on the issue body and its labels; an in-progress mutation is n
 
 ### Supply chain and pinning
 
-- Reusable callers install an immutable, pinned `smart-ai` release (default `0.1.0`) rather than the
-  latest publication, so a new or compromised release cannot silently change the router or reach the
-  OpenRouter secret; the version is bumped deliberately.
-- The integration mode is chosen explicitly from the `issue-number` input: dogfooding runs this
-  repository's own source through Poetry (`poetry install` then `poetry run`), reusable callers
-  install the pinned release. It is never inferred from an incidental file path in the caller's
-  checkout.
+- Reusable callers install Smart-AI from an immutable, pinned git ref (default `v0.1.0`) rather than
+  a moving branch, so a new or compromised revision cannot silently change the router or reach the
+  OpenRouter secret; the ref is bumped deliberately.
+- The integration mode is chosen explicitly from the `issue-number` input: dogfooding installs this
+  repository's own code with `uv pip install --system .`, reusable callers install the pinned git
+  ref. It is never inferred from an incidental file path in the caller's checkout.
 
 ### GitHub client
 
