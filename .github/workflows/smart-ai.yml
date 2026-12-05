@@ -16,11 +16,11 @@ on:
         description: Repository number of the issue to refine.
         required: true
         type: number
-      smart-ai-version:
-        description: Immutable smart-ai release installed by reusable callers.
+      smart-ai-ref:
+        description: Immutable smart-ai git ref (tag or commit) installed by callers.
         required: false
         type: string
-        default: '0.1.0'
+        default: 'v0.1.0'
     secrets:
       OPENROUTER_API_KEY:
         description: OpenRouter API key used by the refinement model.
@@ -56,39 +56,26 @@ jobs:
         with:
           python-version: '3.14'
 
-      # Dogfooding runs this repository's own code through Poetry (as in CI);
-      # reusable callers install a pinned, immutable release so a new (or
-      # compromised) publication can never silently change the router or reach
-      # the OpenRouter secret.
-      - name: Install Poetry
-        if: ${{ ! inputs.issue-number }}
-        uses: snok/install-poetry@a783c322200f0519c7926aa6faa857c4e23e9263 # v1.4.2
-        with:
-          version: latest
-          virtualenvs-in-project: true
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
-      - name: Install project dependencies
+      # Dogfooding installs this repository's own code from pyproject.toml;
+      # reusable callers install the pinned git ref, so a new (or compromised)
+      # revision can never silently change the router or reach the OpenRouter
+      # secret.
+      - name: Install Smart-AI (source)
         if: ${{ ! inputs.issue-number }}
-        run: poetry install --only main --no-interaction --no-ansi
+        run: uv pip install --system .
 
-      - name: Install pinned release
+      - name: Install Smart-AI (pinned ref)
         if: ${{ inputs.issue-number }}
         env:
-          SMART_AI_VERSION: ${{ inputs.smart-ai-version }}
-        run: pip install "smart-ai==${SMART_AI_VERSION}"
+          SMART_AI_REF: ${{ inputs.smart-ai-ref }}
+        run: uv pip install --system "git+https://github.com/fletort/smart-ai@${SMART_AI_REF}"
 
-      - name: Run refinement (source)
-        if: ${{ ! inputs.issue-number }}
+      - name: Run refinement
         env:
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-        run: poetry run python -m smart_ai.workflows.refinement
-
-      - name: Run refinement (pinned release)
-        if: ${{ inputs.issue-number }}
-        env:
-          ISSUE_NUMBER: ${{ inputs.issue-number }}
+          ISSUE_NUMBER: ${{ inputs.issue-number || github.event.issue.number }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: python -m smart_ai.workflows.refinement
