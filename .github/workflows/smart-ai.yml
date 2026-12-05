@@ -30,9 +30,16 @@ jobs:
   refine:
     name: Refine issue
     runs-on: ubuntu-latest
-    # Run on the refinement label (dogfooding) or unconditionally when called.
+    # Serialize runs per issue without cancelling an in-flight mutation, so two
+    # refinements of the same issue never race on the issue body or its labels.
+    concurrency:
+      group: >-
+        smart-ai-refine-${{ github.repository }}-${{ inputs.issue-number ||
+        github.event.issue.number }}
+      cancel-in-progress: false
+    # Run when called (an issue number is supplied) or on the refinement label.
     if: >-
-      github.event_name == 'workflow_call' || github.event.label.name == 'status:needs-refinement'
+      inputs.issue-number || github.event.label.name == 'status:needs-refinement'
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
