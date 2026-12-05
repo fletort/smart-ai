@@ -24,3 +24,11 @@ refinement:
   # Template mode: `default` (bundled template), `free` (no template), or a
   # path to a custom template file such as `.smartai/templates/technical_spec.md`.
   template: default
+  # Section headings used to locate and produce sections in the issue body.
+  # `goal` is the input convention for the issue intent; `questions` titles the
+  # generated clarification section. `spec` is only a fallback: when a template
+  # is used, the template's first H2 heading takes precedence.
+  headings:
+    goal: '## Goal'
+    spec: '## Technical Specification'
+    questions: '## Open Questions'
