@@ -11,3 +11,8 @@
   classic Python scripts. LLMs are strictly invoked for reasoning, code generation, and code review.
 - **FinOps Model Routing:** Small tasks (`XS` to `M`) are routed to fast, low-cost models. Complex
   tasks (`L` to `XXL`) are delegated to autonomous agents.
+
+## 📚 Documentation
+
+- [Refinement workflow](docs/workflows/refinement.md) — runtime behaviour, configuration keys,
+  integration modes and the label-driven state machine.
