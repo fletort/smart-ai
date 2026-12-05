@@ -13,11 +13,11 @@
 # file. Both modes are documented in `docs/workflows/refinement.md`.
 name: Smart-AI
 
-# Pin the released Smart-AI version. Bump it deliberately after reviewing the
-# new release, so a compromised or incompatible publication never runs unreviewed
+# Pin the Smart-AI git ref (tag or commit). Bump it deliberately after reviewing
+# the new revision, so a compromised or incompatible ref never runs unreviewed
 # with `issues: write` and the OpenRouter secret.
 env:
-  SMART_AI_VERSION: '0.1.0'
+  SMART_AI_REF: 'v0.1.0'
 
 on:
   issues:
@@ -48,8 +48,11 @@ jobs:
         with:
           python-version: '3.14'
 
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
       - name: Install Smart-AI
-        run: pip install "smart-ai==${SMART_AI_VERSION}"
+        run: uv pip install --system "git+https://github.com/fletort/smart-ai@${SMART_AI_REF}"
 
       - name: Run refinement
         env:
