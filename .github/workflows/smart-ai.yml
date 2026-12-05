@@ -17,10 +17,9 @@ on:
         required: true
         type: number
       smart-ai-ref:
-        description: Immutable smart-ai git ref (tag or commit) installed by callers.
+        description: Immutable smart-ai git ref to install (defaults to v0.1.0).
         required: false
         type: string
-        default: 'v0.1.0'
     secrets:
       OPENROUTER_API_KEY:
         description: OpenRouter API key used by the refinement model.
@@ -59,18 +58,18 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
-      # Dogfooding installs this repository's own code from pyproject.toml;
-      # reusable callers install the pinned git ref, so a new (or compromised)
-      # revision can never silently change the router or reach the OpenRouter
-      # secret.
+      # The single workflow serves three cases: dogfooding installs this
+      # repository's own code, while reusable callers and local copies install a
+      # pinned git ref, so a new (or compromised) revision can never silently
+      # change the router or reach the OpenRouter secret.
       - name: Install Smart-AI (source)
-        if: ${{ ! inputs.issue-number }}
+        if: github.repository == 'fletort/smart-ai'
         run: uv pip install --system .
 
       - name: Install Smart-AI (pinned ref)
-        if: ${{ inputs.issue-number }}
+        if: github.repository != 'fletort/smart-ai'
         env:
-          SMART_AI_REF: ${{ inputs.smart-ai-ref }}
+          SMART_AI_REF: ${{ inputs.smart-ai-ref || 'v0.1.0' }}
         run: uv pip install --system "git+https://github.com/fletort/smart-ai@${SMART_AI_REF}"
 
       - name: Run refinement
