@@ -66,6 +66,9 @@ jobs:
         if: github.repository == 'fletort/smart-ai'
         run: uv pip install --system .
 
+      # `main` is the fallback used by local copies, which have no `smart-ai-ref`
+      # input; reusable callers override it. Pin a commit or release tag in
+      # production, and edit this fallback to change a copy's default ref.
       - name: Install Smart-AI (git ref)
         if: github.repository != 'fletort/smart-ai'
         env:
