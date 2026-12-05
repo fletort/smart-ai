@@ -26,6 +26,10 @@ jobs:
   refine:
     name: Refine issue
     runs-on: ubuntu-latest
+    # Serialize runs per issue without cancelling an in-flight mutation.
+    concurrency:
+      group: smart-ai-refine-${{ github.repository }}-${{ github.event.issue.number }}
+      cancel-in-progress: false
     if: github.event.label.name == 'status:needs-refinement'
     steps:
       - name: Checkout repository
