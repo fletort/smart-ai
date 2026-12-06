@@ -43,7 +43,8 @@ jobs:
       cancel-in-progress: false
     # Run when called (an issue number is supplied) or on the refinement label.
     if: >-
-      inputs.issue-number || github.event.label.name == 'status:needs-refinement'
+      github.event_name == 'workflow_call' || (github.event_name == 'issues' &&
+      github.event.label.name == 'status:needs-refinement')
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
