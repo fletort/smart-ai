@@ -218,6 +218,27 @@ def has_actionable_intent(
     return _meaningful_char_count(f"{title}\n{goal}") >= minimum
 
 
+def _resolve_min_goal_chars(refinement_config: dict[str, Any]) -> int:
+    """Return a validated ``refinement.min_goal_chars`` threshold.
+
+    Falls back to :data:`MIN_GOAL_CHARS` when the configured value is missing or
+    is not a plain non-negative integer (a string, ``null``, boolean or float).
+    This keeps a malformed override from raising on the integer comparison and
+    stranding the issue on its trigger label.
+    """
+    if "min_goal_chars" not in refinement_config:
+        return MIN_GOAL_CHARS
+    value = refinement_config["min_goal_chars"]
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        logger.warning(
+            "Ignoring invalid refinement.min_goal_chars=%r; using the default %d.",
+            value,
+            MIN_GOAL_CHARS,
+        )
+        return MIN_GOAL_CHARS
+    return value
+
+
 def _build_open_questions(headings: RefinementHeadings) -> str:
     """Return a standard ``## Open Questions`` section asking for the goal."""
     return f"{headings.questions}\n\n{EMPTY_GOAL_QUESTIONS}"
@@ -721,7 +742,7 @@ def run_refinement(
     previous_questions = extract_section(body, headings.questions)
     comments = github.get_issue_comments(issue_number)
 
-    min_goal_chars = refinement_config.get("min_goal_chars", MIN_GOAL_CHARS)
+    min_goal_chars = _resolve_min_goal_chars(refinement_config)
     if has_actionable_intent(title, goal, comments, min_goal_chars):
         llm = llm_client or get_llm_client(llm_config)
         logger.info(

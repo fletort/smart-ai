@@ -199,3 +199,5 @@ instead of racing on the issue body and its labels; an in-progress mutation is n
   no completion is requested. The workflow writes a standard `## Open Questions` section and routes
   the issue to `status:needs-human-review`, so the model never invents a task for an empty issue. A
   concise, self-contained title (e.g. `Fix typo in README.md`) still clears the bar and is refined.
+  A missing or malformed `min_goal_chars` (non-integer, boolean, negative or `null`) falls back to
+  the default with a warning, so a bad override can never break the run.
