@@ -21,11 +21,13 @@ from smart_ai.workflows.refinement import (
     LABEL_NEEDS_HUMAN_REVIEW,
     LABEL_NEEDS_REFINEMENT,
     LABEL_NEEDS_TRIAGE,
+    MIN_GOAL_CHARS,
     QUESTIONS_HEADING,
     SPEC_HEADING,
     EmptyRefinementError,
     RefinementHeadings,
     RefinementOutcome,
+    _resolve_min_goal_chars,
     build_system_prompt,
     build_user_prompt,
     extract_goal,
@@ -1056,3 +1058,60 @@ def test_system_prompt_forbids_guessing() -> None:
 
     assert "Never guess or invent a task" in prompt
     assert len(prompt.splitlines()) < 50
+
+
+@pytest.mark.parametrize("value", ['"1000"', "null", "-3", "0.5"])
+def test_run_refinement_invalid_min_goal_chars_falls_back(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, value: str
+) -> None:
+    _write_config(tmp_path, f"refinement:\n  min_goal_chars: {value}\n")
+    github = FakeGitHubClient(_issue(body=GOAL))
+    llm = RecordingLLMClient(SPEC_RESPONSE)
+
+    with caplog.at_level(logging.WARNING):
+        outcome = run_refinement(
+            5, repo_root=tmp_path, github_client=github, llm_client=llm
+        )
+
+    # A malformed override never raises on the comparison; the default threshold
+    # applies, so the actionable GOAL is refined instead of stranding the label.
+    assert outcome.needs_clarification is False
+    assert len(llm.calls) == 1
+    assert "min_goal_chars" in caplog.text
+
+
+def test_run_refinement_boolean_min_goal_chars_falls_back_to_default(
+    tmp_path: Path,
+) -> None:
+    _write_config(tmp_path, "refinement:\n  min_goal_chars: false\n")
+    github = FakeGitHubClient(_issue(body="", title=""))
+    llm = RecordingLLMClient(SPEC_RESPONSE)
+
+    outcome = run_refinement(
+        5, repo_root=tmp_path, github_client=github, llm_client=llm
+    )
+
+    # `false` is not a valid threshold (a bare int would coerce it to 0 and
+    # disable the guardrail); the default applies so the empty issue is guarded.
+    assert outcome.needs_clarification is True
+    assert llm.calls == []
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, MIN_GOAL_CHARS),
+        (True, MIN_GOAL_CHARS),
+        ("1000", MIN_GOAL_CHARS),
+        (-1, MIN_GOAL_CHARS),
+        (0.5, MIN_GOAL_CHARS),
+        (7, 7),
+        (0, 0),
+    ],
+)
+def test_resolve_min_goal_chars_validates(value: Any, expected: int) -> None:
+    assert _resolve_min_goal_chars({"min_goal_chars": value}) == expected
+
+
+def test_resolve_min_goal_chars_defaults_when_absent() -> None:
+    assert _resolve_min_goal_chars({}) == MIN_GOAL_CHARS
