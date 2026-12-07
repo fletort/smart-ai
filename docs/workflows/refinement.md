@@ -59,13 +59,14 @@ override need to be declared, and a repository without `.smartai/` runs on the d
 
 ### `refinement`
 
-| Key                             | Default                      | Description                                                                                                                                                                                                               |
-| ------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `refinement.auto_approve`       | `false`                      | When `true`, a specification with no open questions skips manual review and goes straight to `status:needs-triage`. Sizing is opportunistic and does not gate the transition. Only the literal boolean `true` enables it. |
-| `refinement.template`           | `default`                    | Template mode: `default` (bundled template), `free` (no template), or a path to a custom template file such as `.smartai/templates/technical_spec.md`.                                                                    |
-| `refinement.headings.goal`      | `## Goal`                    | Heading that delimits the issue intent section.                                                                                                                                                                           |
-| `refinement.headings.spec`      | `## Technical Specification` | Fallback heading for the generated specification; the resolved template's first H2 takes precedence.                                                                                                                      |
-| `refinement.headings.questions` | `## Open Questions`          | Heading of the generated clarification section.                                                                                                                                                                           |
+| Key                             | Default                      | Description                                                                                                                                                                                                                                                    |
+| ------------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `refinement.auto_approve`       | `false`                      | When `true`, a specification with no open questions skips manual review and goes straight to `status:needs-triage`. Sizing is opportunistic and does not gate the transition. Only the literal boolean `true` enables it.                                      |
+| `refinement.template`           | `default`                    | Template mode: `default` (bundled template), `free` (no template), or a path to a custom template file such as `.smartai/templates/technical_spec.md`.                                                                                                         |
+| `refinement.min_goal_chars`     | `15`                         | Minimum non-whitespace characters of intent (title + `## Goal`) required before the model is asked to draft a spec. Below it, with an empty discussion, the issue is routed to `status:needs-human-review` with `## Open Questions` instead of a guessed spec. |
+| `refinement.headings.goal`      | `## Goal`                    | Heading that delimits the issue intent section.                                                                                                                                                                                                                |
+| `refinement.headings.spec`      | `## Technical Specification` | Fallback heading for the generated specification; the resolved template's first H2 takes precedence.                                                                                                                                                           |
+| `refinement.headings.questions` | `## Open Questions`          | Heading of the generated clarification section.                                                                                                                                                                                                                |
 
 ## Integration modes
 
@@ -193,3 +194,8 @@ instead of racing on the issue body and its labels; an in-progress mutation is n
   exactly one `status:*` remains.
 - On a re-refinement, the existing `## Open Questions` section and the issue title are folded into
   the prompt, so numbered answers keep their context and a title-only issue still reaches the model.
+- A deterministic guardrail runs before the model: when the issue title and Goal carry fewer than
+  `refinement.min_goal_chars` (default `15`) non-whitespace characters and the discussion is empty,
+  no completion is requested. The workflow writes a standard `## Open Questions` section and routes
+  the issue to `status:needs-human-review`, so the model never invents a task for an empty issue. A
+  concise, self-contained title (e.g. `Fix typo in README.md`) still clears the bar and is refined.
