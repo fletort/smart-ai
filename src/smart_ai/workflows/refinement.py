@@ -714,10 +714,10 @@ def run_refinement(
     body = issue.get("body") or ""
     # Fall back to the whole body (minus any generated block) when the issue
     # carries no `## Goal` section, so a re-run after the guardrail stays empty.
-    goal = (
-        extract_goal(body, headings.goal)
-        or strip_generated_sections(body, headings).strip()
-    )
+if _has_heading(body, headings.goal):
+        goal = extract_goal(body, headings.goal)
+    else:
+        goal = strip_generated_sections(body, headings).strip()
     previous_questions = extract_section(body, headings.questions)
     comments = github.get_issue_comments(issue_number)
 
