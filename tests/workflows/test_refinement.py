@@ -14,6 +14,7 @@ from smart_ai.utils.config_loader import load_bundled_defaults
 from smart_ai.utils.llm_client import BaseLLMClient
 from smart_ai.workflows import refinement
 from smart_ai.workflows.refinement import (
+    EMPTY_GOAL_QUESTIONS,
     GENERATED_BLOCK_END,
     GENERATED_BLOCK_START,
     GOAL_HEADING,
@@ -25,9 +26,11 @@ from smart_ai.workflows.refinement import (
     EmptyRefinementError,
     RefinementHeadings,
     RefinementOutcome,
+    build_system_prompt,
     build_user_prompt,
     extract_goal,
     gather_repository_context,
+    has_actionable_intent,
     parse_refinement_response,
     resolve_headings,
     run_refinement,
@@ -36,7 +39,7 @@ from smart_ai.workflows.refinement import (
 
 CHAT_URL = "https://openrouter.ai/api/v1/chat/completions"
 
-GOAL = "## Goal\n\nBuild the thing.\n"
+GOAL = "## Goal\n\nBuild the thing that matters.\n"
 
 SPEC_RESPONSE = (
     "## Technical Specification\n\n"
@@ -340,7 +343,7 @@ def test_run_refinement_malformed_size_skips_label(tmp_path: Path) -> None:
 
 def test_run_refinement_replaces_existing_sections_on_rerun(tmp_path: Path) -> None:
     existing = (
-        "## Goal\n\nBuild it.\n\n---\n\n"
+        "## Goal\n\nBuild the feature that matters.\n\n---\n\n"
         "## Open Questions\n\n1. Old question?\n\n"
         "## Technical Specification\n\n### 1. Target Files\n- stale.py\n"
     )
@@ -357,7 +360,7 @@ def test_run_refinement_replaces_existing_sections_on_rerun(tmp_path: Path) -> N
     assert QUESTIONS_HEADING not in body
     assert "stale.py" not in body
     assert "Old question?" not in body
-    assert "Build it." in body
+    assert "Build the feature that matters." in body
 
 
 def test_run_refinement_replaces_stale_size_label(tmp_path: Path) -> None:
@@ -567,7 +570,10 @@ def test_run_refinement_aborts_before_resolving_missing_template(
 
 
 def test_run_refinement_includes_previous_questions(tmp_path: Path) -> None:
-    existing = "## Goal\n\nBuild it.\n\n## Open Questions\n\n1. Which database?\n"
+    existing = (
+        "## Goal\n\nBuild the feature that matters.\n\n"
+        "## Open Questions\n\n1. Which database?\n"
+    )
     github = FakeGitHubClient(_issue(body=existing))
     llm = RecordingLLMClient(SPEC_RESPONSE)
 
@@ -927,3 +933,126 @@ def test_configurable_goal_heading(tmp_path: Path) -> None:
 
     _, user_prompt = llm.calls[0]
     assert "Ship the feature." in user_prompt
+
+
+def test_has_actionable_intent_accepts_concise_title() -> None:
+    assert has_actionable_intent("Fix typo in README.md", "", []) is True
+
+
+def test_has_actionable_intent_rejects_vague_title_and_empty_goal() -> None:
+    assert has_actionable_intent("It's broken", "", []) is False
+
+
+def test_has_actionable_intent_accepts_any_comment() -> None:
+    assert has_actionable_intent("", "", [{"body": "anything"}]) is True
+
+
+def test_run_refinement_empty_goal_routes_to_open_questions(tmp_path: Path) -> None:
+    github = FakeGitHubClient(_issue(body="", title=""))
+    llm = RecordingLLMClient(SPEC_RESPONSE)
+
+    outcome = run_refinement(
+        5, repo_root=tmp_path, github_client=github, llm_client=llm
+    )
+
+    assert outcome.aborted is False
+    assert outcome.needs_clarification is True
+    assert outcome.target_status == LABEL_NEEDS_HUMAN_REVIEW
+    assert outcome.size_label is None
+    # The deterministic guardrail skips the model entirely.
+    assert llm.calls == []
+    body = github.updated_bodies[-1]
+    assert QUESTIONS_HEADING in body
+    assert EMPTY_GOAL_QUESTIONS in body
+    assert SPEC_HEADING not in body
+    assert all(not label.startswith("size:") for label in github.added_labels)
+    assert LABEL_NEEDS_REFINEMENT in github.removed_labels
+
+
+def test_run_refinement_vague_title_routes_to_open_questions(tmp_path: Path) -> None:
+    github = FakeGitHubClient(_issue(body="", title="It's broken"))
+    llm = RecordingLLMClient(SPEC_RESPONSE)
+
+    outcome = run_refinement(
+        5, repo_root=tmp_path, github_client=github, llm_client=llm
+    )
+
+    assert outcome.needs_clarification is True
+    assert outcome.target_status == LABEL_NEEDS_HUMAN_REVIEW
+    assert llm.calls == []
+    assert SPEC_HEADING not in github.updated_bodies[-1]
+
+
+def test_run_refinement_actionable_title_with_empty_body_refines(
+    tmp_path: Path,
+) -> None:
+    github = FakeGitHubClient(_issue(body="", title="Fix typo in README.md"))
+    llm = RecordingLLMClient(SPEC_RESPONSE)
+
+    outcome = run_refinement(
+        5, repo_root=tmp_path, github_client=github, llm_client=llm
+    )
+
+    assert outcome.needs_clarification is False
+    assert outcome.size_label == "size:M"
+    assert len(llm.calls) == 1
+    body = github.updated_bodies[-1]
+    assert SPEC_HEADING in body
+    assert QUESTIONS_HEADING not in body
+
+
+def test_run_refinement_empty_goal_with_comment_refines(tmp_path: Path) -> None:
+    github = FakeGitHubClient(
+        _issue(body="", title=""),
+        comments=[{"user": {"login": "alice"}, "body": "Please add caching."}],
+    )
+    llm = RecordingLLMClient(SPEC_RESPONSE)
+
+    outcome = run_refinement(
+        5, repo_root=tmp_path, github_client=github, llm_client=llm
+    )
+
+    assert outcome.needs_clarification is False
+    assert len(llm.calls) == 1
+    assert SPEC_HEADING in github.updated_bodies[-1]
+
+
+def test_run_refinement_respects_min_goal_chars_config(tmp_path: Path) -> None:
+    _write_config(tmp_path, "refinement:\n  min_goal_chars: 1000\n")
+    github = FakeGitHubClient(_issue(body=GOAL, title="Short title"))
+    llm = RecordingLLMClient(SPEC_RESPONSE)
+
+    outcome = run_refinement(
+        5, repo_root=tmp_path, github_client=github, llm_client=llm
+    )
+
+    assert outcome.needs_clarification is True
+    assert outcome.target_status == LABEL_NEEDS_HUMAN_REVIEW
+    assert llm.calls == []
+
+
+def test_run_refinement_guardrail_is_idempotent(tmp_path: Path) -> None:
+    github = FakeGitHubClient(_issue(body="", title=""))
+    llm = RecordingLLMClient(SPEC_RESPONSE)
+
+    run_refinement(5, repo_root=tmp_path, github_client=github, llm_client=llm)
+    first = github.updated_bodies[-1]
+    assert first.count(QUESTIONS_HEADING) == 1
+
+    # Re-running on the generated body stays on the guardrail (no tokens spent)
+    # and replaces the block instead of duplicating it.
+    github2 = FakeGitHubClient(_issue(body=first, title=""))
+    llm2 = RecordingLLMClient(SPEC_RESPONSE)
+    run_refinement(5, repo_root=tmp_path, github_client=github2, llm_client=llm2)
+
+    second = github2.updated_bodies[-1]
+    assert llm2.calls == []
+    assert second.count(QUESTIONS_HEADING) == 1
+    assert second.count(GENERATED_BLOCK_START) == 1
+
+
+def test_system_prompt_forbids_guessing() -> None:
+    prompt = build_system_prompt()
+
+    assert "Never guess or invent a task" in prompt
+    assert len(prompt.splitlines()) < 50
