@@ -39,6 +39,10 @@ SIZE_LABEL_PREFIX = "size:"
 #: Effort buckets the LLM is allowed to pick from.
 VALID_SIZES: tuple[str, ...] = ("XS", "S", "M", "L", "XL", "XXL")
 
+#: Minimum non-whitespace characters of intent (title + Goal) required before the
+#: LLM is asked to draft a specification; overridable via ``refinement.min_goal_chars``.
+MIN_GOAL_CHARS = 15
+
 #: Fallback heading of the issue intent section; overridable via config.
 GOAL_HEADING = "## Goal"
 #: Fallback heading of the generated specification section. The resolved
@@ -178,6 +182,66 @@ class RefinementHeadings:
 
 #: Headings used when the caller does not resolve them from template/config.
 DEFAULT_HEADINGS = RefinementHeadings()
+
+#: Clarification emitted when the issue states no actionable goal, so the author
+#: is asked to describe the expected behaviour instead of a spec being invented.
+EMPTY_GOAL_QUESTIONS = (
+    "The issue does not describe an actionable goal yet, so no specification "
+    "could be drafted. Please clarify:\n\n"
+    "- What behaviour should change, and why?\n"
+    "- Which part of the repository is affected?\n"
+    "- How should the change be verified?\n\n"
+    "Then re-apply the `status:needs-refinement` label."
+)
+
+
+def _meaningful_char_count(text: str) -> int:
+    """Return the number of non-whitespace characters in ``text``."""
+    return len(re.sub(r"\s+", "", text))
+
+
+def has_actionable_intent(
+    title: str,
+    goal: str,
+    comments: Sequence[dict[str, Any]],
+    minimum: int = MIN_GOAL_CHARS,
+) -> bool:
+    """Return ``True`` when the issue carries enough intent to refine.
+
+    Any comment counts as human engagement, so the issue is refined. Otherwise the
+    title and Goal must together carry at least ``minimum`` non-whitespace
+    characters: a concise, self-contained title (e.g. ``Fix typo in README.md``)
+    is enough, while an empty or vague issue is not.
+    """
+    if comments:
+        return True
+    return _meaningful_char_count(f"{title}\n{goal}") >= minimum
+
+
+def _resolve_min_goal_chars(refinement_config: dict[str, Any]) -> int:
+    """Return a validated ``refinement.min_goal_chars`` threshold.
+
+    Falls back to :data:`MIN_GOAL_CHARS` when the configured value is missing or
+    is not a plain non-negative integer (a string, ``null``, boolean or float).
+    This keeps a malformed override from raising on the integer comparison and
+    stranding the issue on its trigger label.
+    """
+    if "min_goal_chars" not in refinement_config:
+        return MIN_GOAL_CHARS
+    value = refinement_config["min_goal_chars"]
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        logger.warning(
+            "Ignoring invalid refinement.min_goal_chars=%r; using the default %d.",
+            value,
+            MIN_GOAL_CHARS,
+        )
+        return MIN_GOAL_CHARS
+    return value
+
+
+def _build_open_questions(headings: RefinementHeadings) -> str:
+    """Return a standard ``## Open Questions`` section asking for the goal."""
+    return f"{headings.questions}\n\n{EMPTY_GOAL_QUESTIONS}"
 
 
 def _heading_title(line: str) -> str | None:
@@ -462,6 +526,8 @@ is too ambiguous to specify.
 Rules:
 - Base every statement on the issue Goal, the discussion comments and the
   repository context. Never invent files, APIs or requirements.
+- Never guess or invent a task when the issue title and Goal are empty, vague or
+  lack actionable intent: ask the author what behaviour they expect instead.
 - Never restate the Goal, never split the issue into sub-issues, and never
   propose assignees.
 - Output GitHub-flavoured Markdown only, with no surrounding code fence.
@@ -472,9 +538,10 @@ then end with a single final line:
 
 ESTIMATED_SIZE: <XS|S|M|L|XL|XXL>
 
-When critical ambiguities remain unanswered in the comments, output instead a
-section starting with the exact heading `{questions}`, listing the blocking
-questions, then end with a single final line:
+When the issue is empty, vague or lacks actionable intent, or when critical
+ambiguities remain unanswered in the comments, output instead a section starting
+with the exact heading `{questions}`, listing the blocking questions, then end
+with a single final line:
 
 NEEDS_CLARIFICATION: true
 """
@@ -666,40 +733,60 @@ def run_refinement(
 
     title = issue.get("title") or ""
     body = issue.get("body") or ""
-    goal = extract_goal(body, headings.goal) or body.strip()
+    # Fall back to the whole body (minus any generated block) when the issue
+    # carries no `## Goal` section, so a re-run after the guardrail stays empty.
+    if _has_heading(body, headings.goal):
+        goal = extract_goal(body, headings.goal)
+    else:
+        goal = strip_generated_sections(body, headings).strip()
     previous_questions = extract_section(body, headings.questions)
     comments = github.get_issue_comments(issue_number)
-    context = gather_repository_context(repo_root)
 
-    llm = llm_client or get_llm_client(llm_config)
-    logger.info(
-        "Refining issue #%s (model=%s, template=%s).",
-        issue_number,
-        llm_config.get("model"),
-        refinement_config.get("template", "default"),
-    )
-    response = llm.generate(
-        build_system_prompt(headings),
-        build_user_prompt(
-            goal=goal,
-            comments=comments,
-            context=context,
-            template=template,
-            title=title,
-            previous_questions=previous_questions,
-            spec_heading=headings.spec,
-        ),
-    )
-    try:
-        result = parse_refinement_response(
-            response,
-            spec_heading=headings.spec,
-            questions_heading=headings.questions,
+    min_goal_chars = _resolve_min_goal_chars(refinement_config)
+    if has_actionable_intent(title, goal, comments, min_goal_chars):
+        llm = llm_client or get_llm_client(llm_config)
+        logger.info(
+            "Refining issue #%s (model=%s, template=%s).",
+            issue_number,
+            llm_config.get("model"),
+            refinement_config.get("template", "default"),
         )
-    except EmptyRefinementError as exc:
-        reason = f"empty refinement response for issue #{issue_number}: {exc}"
-        logger.warning(reason)
-        return _aborted(reason)
+        response = llm.generate(
+            build_system_prompt(headings),
+            build_user_prompt(
+                goal=goal,
+                comments=comments,
+                context=gather_repository_context(repo_root),
+                template=template,
+                title=title,
+                previous_questions=previous_questions,
+                spec_heading=headings.spec,
+            ),
+        )
+        try:
+            result = parse_refinement_response(
+                response,
+                spec_heading=headings.spec,
+                questions_heading=headings.questions,
+            )
+        except EmptyRefinementError as exc:
+            reason = f"empty refinement response for issue #{issue_number}: {exc}"
+            logger.warning(reason)
+            return _aborted(reason)
+    else:
+        # Deterministic guardrail: never spend tokens (nor let the model invent a
+        # task) on an issue that carries no actionable intent. Emit the standard
+        # clarification and let the shared mutation path route it to review.
+        logger.info(
+            "Issue #%s states no actionable goal; skipping the LLM and asking "
+            "the author to clarify.",
+            issue_number,
+        )
+        result = RefinementResult(
+            section=_build_open_questions(headings),
+            needs_clarification=True,
+            estimated_size=None,
+        )
 
     if (github.get_issue(issue_number).get("body") or "") != body:
         reason = (

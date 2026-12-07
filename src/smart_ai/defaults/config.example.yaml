@@ -24,6 +24,14 @@ refinement:
   # Template mode: `default` (bundled template), `free` (no template), or a
   # path to a custom template file such as `.smartai/templates/technical_spec.md`.
   template: default
+  # Minimum non-whitespace characters of intent (issue title plus `## Goal`)
+  # required before the model is asked to draft a specification. Below it, and
+  # when the discussion is empty, the issue is routed to
+  # `status:needs-human-review` with `## Open Questions` instead of a guessed
+  # spec. A concise but self-contained title (e.g. `Fix typo in README.md`)
+  # clears the bar; an empty or vague issue does not. A missing or malformed
+  # value (non-integer, boolean or negative) falls back to the default.
+  min_goal_chars: 15
   # Section headings used to locate and produce sections in the issue body.
   # `goal` is the input convention for the issue intent; `questions` titles the
   # generated clarification section. `spec` is only a fallback: when a template
