@@ -20,6 +20,6 @@
   "homepage": "https://github.com/fletort/smart-ai#readme",
   "devDependencies": {
     "markdownlint-cli2": "^0.24.2",
-    "prettier": "^3.10.1"
+    "prettier": "^3.10.2"
   }
 }
