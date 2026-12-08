@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import pytest
 
 from smart_ai.utils.config_loader import (
+    MAX_SKILL_LINES,
     load_bundled_defaults,
+    load_bundled_skill,
     load_bundled_template,
     load_config,
     load_local_config,
+    resolve_skill,
     resolve_template,
 )
 
@@ -92,3 +96,44 @@ def test_resolve_template_missing_custom_path_raises(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError):
         resolve_template(config, tmp_path)
+
+
+def test_load_bundled_skill_keeps_placeholders() -> None:
+    skill = load_bundled_skill("refinement")
+
+    assert "{spec}" in skill
+    assert "{questions}" in skill
+
+
+def test_resolve_skill_without_local_override_returns_bundled(tmp_path: Path) -> None:
+    assert resolve_skill("refinement", tmp_path) == load_bundled_skill("refinement")
+
+
+def test_resolve_skill_local_override_wins(tmp_path: Path) -> None:
+    skills_dir = tmp_path / ".smartai" / "skills"
+    skills_dir.mkdir(parents=True)
+    (skills_dir / "refinement.md").write_text("CUSTOM SKILL\n", encoding="utf-8")
+
+    assert resolve_skill("refinement", tmp_path) == "CUSTOM SKILL\n"
+
+
+def test_resolve_skill_warns_when_oversized(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    skills_dir = tmp_path / ".smartai" / "skills"
+    skills_dir.mkdir(parents=True)
+    oversized = "\n".join(f"line {index}" for index in range(MAX_SKILL_LINES + 1))
+    (skills_dir / "refinement.md").write_text(oversized, encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING):
+        resolve_skill("refinement", tmp_path)
+
+    assert "prompt-sobriety" in caplog.text
+
+
+def test_resolve_skill_accepts_string_repo_root(tmp_path: Path) -> None:
+    skills_dir = tmp_path / ".smartai" / "skills"
+    skills_dir.mkdir(parents=True)
+    (skills_dir / "refinement.md").write_text("CUSTOM SKILL\n", encoding="utf-8")
+
+    assert resolve_skill("refinement", str(tmp_path)) == "CUSTOM SKILL\n"

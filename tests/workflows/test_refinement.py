@@ -1060,6 +1060,38 @@ def test_system_prompt_forbids_guessing() -> None:
     assert len(prompt.splitlines()) < 50
 
 
+def test_build_system_prompt_substitutes_headings() -> None:
+    headings = RefinementHeadings(
+        goal="## Objective",
+        spec="## Functional Spec",
+        questions="## Questions",
+    )
+
+    prompt = build_system_prompt(headings)
+
+    assert "## Functional Spec" in prompt
+    assert "## Questions" in prompt
+    assert "{spec}" not in prompt
+    assert "{questions}" not in prompt
+
+
+def test_run_refinement_uses_local_skill_override(tmp_path: Path) -> None:
+    skills_dir = tmp_path / ".smartai" / "skills"
+    skills_dir.mkdir(parents=True)
+    (skills_dir / "refinement.md").write_text(
+        "CUSTOM-SKILL-MARKER\n{spec}\n{questions}\n", encoding="utf-8"
+    )
+    github = FakeGitHubClient(_issue())
+    llm = RecordingLLMClient(SPEC_RESPONSE)
+
+    run_refinement(5, repo_root=tmp_path, github_client=github, llm_client=llm)
+
+    system_prompt, _ = llm.calls[0]
+    assert "CUSTOM-SKILL-MARKER" in system_prompt
+    assert SPEC_HEADING in system_prompt
+    assert QUESTIONS_HEADING in system_prompt
+
+
 @pytest.mark.parametrize("value", ['"1000"', "null", "-3", "0.5"])
 def test_run_refinement_invalid_min_goal_chars_falls_back(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, value: str
