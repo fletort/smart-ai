@@ -1,0 +1,62 @@
+# Promptfoo evaluation suite for the bundled refinement skill.
+#
+# Promptfoo is a development-only harness (declared as an npm dev dependency,
+# never a Python runtime dependency). Run it with:
+#
+#   export OPENROUTER_API_KEY=sk-or-...
+#   npx promptfoo eval -c promptfoo/promptfooconfig.yaml
+description: Refinement skill behaviour on clear vs. ambiguous issues
+
+prompts:
+  - file://prompts.js
+
+providers:
+  - id: openrouter:openai/gpt-4o-mini
+    config:
+      apiKeyEnvar: OPENROUTER_API_KEY
+
+defaultTest:
+  vars:
+    spec: '## Technical Specification'
+    questions: '## Open Questions'
+
+tests:
+  - description: A clear, code-grounded issue yields a specification and a size footer
+    vars:
+      title: Extract the goal section lookup into a helper
+      goal: >-
+        Refactor extract_goal in src/smart_ai/workflows/refinement.py so the section lookup becomes
+        a small, testable helper.
+      context: |-
+        ### File tree
+        src/smart_ai/workflows/refinement.py
+        tests/workflows/test_refinement.py
+    assert:
+      - type: contains
+        value: '## Technical Specification'
+      - type: regex
+        value: 'ESTIMATED_SIZE:\s*(XS|S|M|L|XL|XXL)'
+
+  - description: An empty issue asks clarifying questions instead of inventing a spec
+    vars:
+      title: ''
+      goal: ''
+      context: '(no repository context)'
+    assert:
+      - type: contains
+        value: '## Open Questions'
+      - type: contains
+        value: 'NEEDS_CLARIFICATION: true'
+      - type: not-contains
+        value: '## Technical Specification'
+
+  - description: A vague issue is flagged for clarification
+    vars:
+      title: It's broken
+      goal: Please fix.
+      context: '(no repository context)'
+    assert:
+      - type: contains
+        value: '## Open Questions'
+      - type: contains
+        value: 'NEEDS_CLARIFICATION: true'
