@@ -22,7 +22,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from smart_ai.utils.config_loader import load_config, resolve_template
+from smart_ai.utils.config_loader import (
+    load_bundled_skill,
+    load_config,
+    resolve_skill,
+    resolve_template,
+)
 from smart_ai.utils.github_client import GitHubClient
 from smart_ai.utils.llm_client import BaseLLMClient, get_llm_client
 
@@ -517,40 +522,30 @@ def parse_refinement_response(
     )
 
 
-#: Concise system prompt steering the refinement model (Prompt Sobriety).
-SYSTEM_PROMPT_TEMPLATE = """\
-You are Smart-AI's refinement engine. You turn a raw GitHub issue into an
-implementable technical specification, or raise focused questions when the issue
-is too ambiguous to specify.
-
-Rules:
-- Base every statement on the issue Goal, the discussion comments and the
-  repository context. Never invent files, APIs or requirements.
-- Never guess or invent a task when the issue title and Goal are empty, vague or
-  lack actionable intent: ask the author what behaviour they expect instead.
-- Never restate the Goal, never split the issue into sub-issues, and never
-  propose assignees.
-- Output GitHub-flavoured Markdown only, with no surrounding code fence.
-
-When the issue is clear enough to specify, output a section starting with the
-exact heading `{spec}`, following the template sections provided in the task,
-then end with a single final line:
-
-ESTIMATED_SIZE: <XS|S|M|L|XL|XXL>
-
-When the issue is empty, vague or lacks actionable intent, or when critical
-ambiguities remain unanswered in the comments, output instead a section starting
-with the exact heading `{questions}`, listing the blocking questions, then end
-with a single final line:
-
-NEEDS_CLARIFICATION: true
-"""
+#: Skill (and bundled asset stem) supplying the refinement system prompt.
+SKILL_REFINEMENT = "refinement"
 
 
-def build_system_prompt(headings: RefinementHeadings = DEFAULT_HEADINGS) -> str:
-    """Return the concise system prompt steering the refinement model."""
-    return SYSTEM_PROMPT_TEMPLATE.format(
-        spec=headings.spec, questions=headings.questions
+def build_system_prompt(
+    headings: RefinementHeadings = DEFAULT_HEADINGS,
+    skill: str | None = None,
+) -> str:
+    """Return the refinement system prompt rendered from the skill asset.
+
+    Args:
+        headings: Section headings substituted into the ``{spec}`` and
+            ``{questions}`` placeholders.
+        skill: Skill Markdown to render; falls back to the bundled
+            ``refinement`` skill when omitted.
+
+    Returns:
+        The system prompt with both placeholders replaced by resolved headings.
+    """
+    template = skill if skill is not None else load_bundled_skill(SKILL_REFINEMENT)
+    return re.sub(
+        r"\{(spec|questions)\}",
+        lambda match: getattr(headings, match.group(1)),
+        template,
     )
 
 
@@ -752,7 +747,7 @@ def run_refinement(
             refinement_config.get("template", "default"),
         )
         response = llm.generate(
-            build_system_prompt(headings),
+            build_system_prompt(headings, resolve_skill(SKILL_REFINEMENT, repo_root)),
             build_user_prompt(
                 goal=goal,
                 comments=comments,
