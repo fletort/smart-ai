@@ -68,6 +68,41 @@ override need to be declared, and a repository without `.smartai/` runs on the d
 | `refinement.headings.spec`      | `## Technical Specification` | Fallback heading for the generated specification; the resolved template's first H2 takes precedence.                                                                                                                                                           |
 | `refinement.headings.questions` | `## Open Questions`          | Heading of the generated clarification section.                                                                                                                                                                                                                |
 
+## Skills
+
+The system prompt driving the refinement model lives in a reusable Markdown **skill** rather than in
+code, so it can be reviewed on its own, shared with local assistants and regression-tested in
+isolation.
+
+Skills resolve in two layers, mirroring the configuration:
+
+1. the bundled skill shipped inside the package (`src/smart_ai/defaults/skills/<workflow>.md`); and
+2. an optional `.smartai/skills/<workflow>.md` file at the root of the target repository, which
+   overrides the bundled default cleanly.
+
+The refinement workflow loads `.smartai/skills/refinement.md` when present and falls back to the
+bundled `refinement` skill otherwise, so a repository without `.smartai/skills/` keeps working
+unchanged. Two placeholders are substituted when the skill is rendered: `{spec}` and `{questions}`
+receive the resolved specification and clarification headings.
+
+Keep a custom skill within the AGENTS.md prompt-sobriety guideline (50 lines or fewer); the loader
+logs a warning when a resolved skill exceeds it.
+
+### Prompt evaluation
+
+Skill behaviour is regression-tested with [Promptfoo](https://www.promptfoo.dev), a development-only
+harness declared as an npm dev dependency and never as a Python runtime dependency. The suite in
+`promptfoo/promptfooconfig.yaml` loads the bundled skill directly and checks both a clear issue (a
+specification ending with `ESTIMATED_SIZE`) and an ambiguous or empty issue (`## Open Questions`
+with `NEEDS_CLARIFICATION: true`):
+
+```bash
+export OPENROUTER_API_KEY=sk-or-...
+npx promptfoo eval -c promptfoo/promptfooconfig.yaml
+```
+
+For the Key, you can also use an .env file.
+
 ## Integration modes
 
 ### Reusable workflow
@@ -147,6 +182,18 @@ instead of racing on the issue body and its labels; an in-progress mutation is n
 - The label guard runs before template resolution, so a non-triggered issue never fails on a missing
   custom template; a custom path that does not exist raises `FileNotFoundError` when the workflow
   actually runs.
+
+### Skills and prompts
+
+- System prompts are externalised as Markdown skills, so they can be customised per repository
+  (`.smartai/skills/<workflow>.md`) without forking Smart-AI and regression-tested independently of
+  the workflow code.
+- Resolution mirrors the configuration layers: a local skill wins, the bundled skill is the
+  fallback, and a repository without `.smartai/skills/` is unaffected.
+- The `{spec}` and `{questions}` placeholders keep the skill decoupled from the resolved headings,
+  so a custom template or `refinement.headings` override still drives the prompt.
+- Promptfoo stays a development-only harness (npm dev dependency); no Python runtime dependency is
+  added for evaluations.
 
 ### Supply chain and pinning
 
