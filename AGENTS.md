@@ -5,9 +5,9 @@ and Python.
 
 ## Strict Architectural Principles
 
-1. **Prompt Sobriety:** System prompts must remain concise (under 50 lines). Any deterministic logic
-   (YAML parsing, GitHub API calls, label validation) must be written in standard Python code, never
-   delegated to an LLM prompt.
+1. **Prompt Sobriety:** System prompts must remain concise. Any deterministic logic (YAML parsing,
+   GitHub API calls, label validation) must be written in standard Python code, never delegated to
+   an LLM prompt.
 2. **Idempotency:** Every script triggered by a GitHub label or event must be safely re-runnable
    without corrupting the issue or repository state.
 3. **Zero Heavy Dependencies:** Rely on lightweight standard libraries and focused, widely-used SDKs
