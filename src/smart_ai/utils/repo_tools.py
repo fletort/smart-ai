@@ -95,10 +95,16 @@ def _resolve_within_root(repo_root: str | Path, relative: str) -> Path:
 
     Raises:
         RepoToolError: If the resolved path escapes ``repo_root`` (including
-            through a symlink) or enters an :data:`IGNORED_DIRS` directory.
+            through a symlink), enters an :data:`IGNORED_DIRS` directory, or is
+            not a valid filesystem path (for example an embedded NUL byte).
     """
     root = Path(repo_root).resolve()
-    resolved = (root / relative).resolve()
+    try:
+        resolved = (root / relative).resolve()
+    except (OSError, ValueError) as exc:
+        raise RepoToolError(
+            f"path {relative!r} is not a valid repository path ({exc})."
+        ) from exc
     reason = _sandbox_error(root, resolved)
     if reason:
         raise RepoToolError(f"path {relative!r} {reason}.")
@@ -110,9 +116,14 @@ def _within_sandbox(root: Path, candidate: Path) -> bool:
 
     Resolving first rejects symlinks whose target escapes ``root`` or lands in
     an :data:`IGNORED_DIRS` directory, so traversal never yields a candidate
-    that would expose external content.
+    that would expose external content. A candidate that cannot be resolved
+    (invalid name) is rejected as well.
     """
-    return _sandbox_error(root, candidate.resolve()) is None
+    try:
+        resolved = candidate.resolve()
+    except OSError, ValueError:
+        return False
+    return _sandbox_error(root, resolved) is None
 
 
 def _matches_pattern(relative: str, name: str, pattern: str | None) -> bool:
@@ -244,14 +255,14 @@ def read_file(
             ):
                 if lineno < start_line:
                     continue
-                if lineno > last:
-                    break
                 if long_line:
                     truncated = True
                 collected.append(line)
                 chars += len(line) + 1
                 if chars > MAX_READ_CHARS:
                     truncated = True
+                    break
+                if lineno >= last:
                     break
     except (OSError, UnicodeDecodeError) as exc:
         return _error(RepoToolError(f"{path!r} could not be read as text ({exc})."))
@@ -280,9 +291,10 @@ def search_text(
 
     Returns:
         ``path:line: content`` lines capped at :data:`MAX_SEARCH_MATCHES`
-        matches and :data:`MAX_SEARCH_CHARS` characters (each match's content at
-        :data:`MAX_MATCH_CHARS`), with a truncation notice; an ``Error:`` string
-        when the repository is missing.
+        matches and :data:`MAX_SEARCH_CHARS` characters, with a truncation
+        notice. Matching always runs against the full line; only the displayed
+        content is capped at :data:`MAX_MATCH_CHARS`. An ``Error:`` string is
+        returned when the repository is missing.
     """
     try:
         regex = re.compile(query)
@@ -300,14 +312,15 @@ def search_text(
     for relative in _iter_files(root, root, glob):
         try:
             with (root / relative).open("r", encoding="utf-8") as handle:
-                for lineno, (line, long_line) in enumerate(
-                    _iter_lines(handle, MAX_MATCH_CHARS), start=1
-                ):
-                    if not regex.search(line):
+                for lineno, raw_line in enumerate(handle, start=1):
+                    text = raw_line.rstrip("\r\n")
+                    if not regex.search(text):
                         continue
-                    if long_line:
+                    content = text.strip()
+                    if len(content) > MAX_MATCH_CHARS:
+                        content = content[:MAX_MATCH_CHARS]
                         oversized = True
-                    entry = f"{relative}:{lineno}: {line.strip()}"
+                    entry = f"{relative}:{lineno}: {content}"
                     if total_chars + len(entry) + 1 > MAX_SEARCH_CHARS:
                         budget_exceeded = True
                         break
@@ -437,7 +450,7 @@ def build_repo_tool_executor(
                 return read_file(repo_root=root, **params)
             if tool_name == "search_text":
                 return search_text(repo_root=root, **params)
-        except TypeError as exc:
+        except (TypeError, ValueError) as exc:
             return _error(f"invalid arguments for {tool_name!r}: {exc}")
         return _error(f"unknown tool {tool_name!r}.")
 

@@ -287,3 +287,37 @@ def test_search_text_caps_total_output(tmp_path: Path) -> None:
     assert result.endswith("... (truncated)")
     assert "(truncated to" not in result
     assert len(result) <= MAX_SEARCH_CHARS + len("\n... (truncated)") + 1
+
+
+def test_search_text_matches_beyond_display_cap(tmp_path: Path) -> None:
+    _write(tmp_path, "min.js", "x" * MAX_MATCH_CHARS + "needle\n")
+
+    lines = search_text("needle", repo_root=tmp_path).splitlines()
+
+    assert lines[0].startswith("min.js:1: ")
+    assert lines[-1] == "... (truncated)"
+
+
+def test_search_text_matches_end_anchored_patterns(tmp_path: Path) -> None:
+    _write(tmp_path, "a.txt", "abcneedle\n")
+
+    assert search_text("needle$", repo_root=tmp_path).startswith("a.txt:1: abcneedle")
+
+
+def test_search_text_does_not_match_truncated_prefix(tmp_path: Path) -> None:
+    _write(tmp_path, "a.txt", "x" * (MAX_MATCH_CHARS + 100) + "needle\n")
+
+    assert search_text("x$", repo_root=tmp_path) == "No matches found for 'x$'."
+
+
+def test_read_file_does_not_consume_lines_after_range(tmp_path: Path) -> None:
+    _write(tmp_path, "a.txt", "first\n" + "x" * (MAX_READ_CHARS * 2) + "\n")
+
+    assert read_file("a.txt", 1, 1, repo_root=tmp_path) == "first"
+
+
+def test_build_repo_tool_executor_handles_malformed_paths(tmp_path: Path) -> None:
+    _schemas, executor = build_repo_tool_executor(tmp_path)
+
+    assert executor("read_file", {"path": "bad\x00name"}).startswith("Error:")
+    assert executor("list_files", {"directory": "bad\x00dir"}).startswith("Error:")
