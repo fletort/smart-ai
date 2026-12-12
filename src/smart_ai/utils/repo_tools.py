@@ -26,8 +26,9 @@ import logging
 import os
 import re
 from collections.abc import Callable, Iterator
+from itertools import islice
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +54,10 @@ MAX_READ_LINES = 200
 MAX_READ_CHARS = 12_000
 #: Maximum number of matches returned by :func:`search_text`.
 MAX_SEARCH_MATCHES = 50
+#: Maximum characters kept for the content of a single search match.
+MAX_MATCH_CHARS = 400
+#: Maximum characters returned across all matches by :func:`search_text`.
+MAX_SEARCH_CHARS = 12_000
 
 
 class RepoToolError(ValueError):
@@ -66,6 +71,16 @@ class RepoToolError(ValueError):
 def _error(message: object) -> str:
     """Return a tool-facing error string for ``message``."""
     return f"Error: {message}"
+
+
+def _sandbox_error(root: Path, resolved: Path) -> str | None:
+    """Return the sandbox violation of ``resolved`` under ``root``, else ``None``."""
+    if not resolved.is_relative_to(root):
+        return "escapes the repository root"
+    inner = resolved.relative_to(root)
+    if any(part in IGNORED_DIRS for part in inner.parts):
+        return "is inside an ignored directory"
+    return None
 
 
 def _resolve_within_root(repo_root: str | Path, relative: str) -> Path:
@@ -83,13 +98,21 @@ def _resolve_within_root(repo_root: str | Path, relative: str) -> Path:
             through a symlink) or enters an :data:`IGNORED_DIRS` directory.
     """
     root = Path(repo_root).resolve()
-    candidate = (root / relative).resolve()
-    if not candidate.is_relative_to(root):
-        raise RepoToolError(f"path {relative!r} escapes the repository root.")
-    inner = candidate.relative_to(root)
-    if any(part in IGNORED_DIRS for part in inner.parts):
-        raise RepoToolError(f"path {relative!r} is inside an ignored directory.")
-    return candidate
+    resolved = (root / relative).resolve()
+    reason = _sandbox_error(root, resolved)
+    if reason:
+        raise RepoToolError(f"path {relative!r} {reason}.")
+    return resolved
+
+
+def _within_sandbox(root: Path, candidate: Path) -> bool:
+    """Return ``True`` when ``candidate`` resolves inside ``root``'s sandbox.
+
+    Resolving first rejects symlinks whose target escapes ``root`` or lands in
+    an :data:`IGNORED_DIRS` directory, so traversal never yields a candidate
+    that would expose external content.
+    """
+    return _sandbox_error(root, candidate.resolve()) is None
 
 
 def _matches_pattern(relative: str, name: str, pattern: str | None) -> bool:
@@ -100,17 +123,51 @@ def _matches_pattern(relative: str, name: str, pattern: str | None) -> bool:
 
 
 def _iter_files(base: Path, root: Path, pattern: str | None) -> Iterator[str]:
-    """Yield repository-relative POSIX paths of files under ``base``.
+    """Yield repository-relative POSIX paths of sandboxed files under ``base``.
 
-    Ignored directories are never traversed and ``pattern`` (when given) is
-    matched against both the relative path and the basename.
+    Ignored directories are never traversed, every candidate is validated with
+    :func:`_within_sandbox` (dropping symlinks that escape the sandbox), and
+    ``pattern`` (when given) is matched against the path and the basename.
     """
     for dirpath, dirnames, filenames in os.walk(base):
-        dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_DIRS)
+        parent = Path(dirpath)
+        dirnames[:] = sorted(
+            name
+            for name in dirnames
+            if name not in IGNORED_DIRS and _within_sandbox(root, parent / name)
+        )
         for name in sorted(filenames):
-            relative = (Path(dirpath) / name).relative_to(root).as_posix()
-            if _matches_pattern(relative, name, pattern):
-                yield relative
+            candidate = parent / name
+            relative = candidate.relative_to(root).as_posix()
+            if not _matches_pattern(relative, name, pattern):
+                continue
+            if not _within_sandbox(root, candidate):
+                continue
+            yield relative
+
+
+def _iter_lines(handle: TextIO, max_chars: int) -> Iterator[tuple[str, bool]]:
+    """Yield ``(line, truncated)`` for each physical line of ``handle``.
+
+    A line longer than ``max_chars`` characters is cut to ``max_chars`` and
+    reported with ``truncated=True``; the rest of that physical line is then
+    discarded without ever being held entirely in memory, so a minified asset
+    cannot exhaust the runner.
+    """
+    while True:
+        line = handle.readline(max_chars + 1)
+        if line == "":
+            return
+        if line.endswith("\n"):
+            yield line.rstrip("\r\n"), False
+            continue
+        if len(line) <= max_chars:
+            yield line, False
+            continue
+        remainder = line[:max_chars]
+        while line and not line.endswith("\n"):
+            line = handle.readline(max_chars + 1)
+        yield remainder, True
 
 
 def list_files(
@@ -138,7 +195,7 @@ def list_files(
         return _error(RepoToolError(f"{directory!r} is not a directory."))
 
     root = Path(repo_root).resolve()
-    entries = list(_iter_files(base, root, pattern))
+    entries = list(islice(_iter_files(base, root, pattern), MAX_LIST_ENTRIES + 1))
     truncated = len(entries) > MAX_LIST_ENTRIES
     entries = entries[:MAX_LIST_ENTRIES]
     if not entries:
@@ -176,14 +233,30 @@ def read_file(
         return _error(RepoToolError(f"{path!r} is not a readable file."))
     if start_line < 1 or end_line < start_line:
         return _error(RepoToolError(f"invalid line range {start_line}:{end_line}."))
+    last = min(end_line, start_line + MAX_READ_LINES - 1)
+    truncated = end_line > last
+    collected: list[str] = []
+    chars = 0
     try:
-        lines = target.read_text(encoding="utf-8").splitlines()
+        with target.open("r", encoding="utf-8") as handle:
+            for lineno, (line, long_line) in enumerate(
+                _iter_lines(handle, MAX_READ_CHARS), start=1
+            ):
+                if lineno < start_line:
+                    continue
+                if lineno > last:
+                    break
+                if long_line:
+                    truncated = True
+                collected.append(line)
+                chars += len(line) + 1
+                if chars > MAX_READ_CHARS:
+                    truncated = True
+                    break
     except (OSError, UnicodeDecodeError) as exc:
         return _error(RepoToolError(f"{path!r} could not be read as text ({exc})."))
 
-    last = min(end_line, start_line + MAX_READ_LINES - 1)
-    selected = "\n".join(lines[start_line - 1 : last])
-    truncated = end_line > last
+    selected = "\n".join(collected)
     if len(selected) > MAX_READ_CHARS:
         selected = selected[:MAX_READ_CHARS]
         truncated = True
@@ -207,7 +280,9 @@ def search_text(
 
     Returns:
         ``path:line: content`` lines capped at :data:`MAX_SEARCH_MATCHES`
-        matches; an ``Error:`` string when the repository is missing.
+        matches and :data:`MAX_SEARCH_CHARS` characters (each match's content at
+        :data:`MAX_MATCH_CHARS`), with a truncation notice; an ``Error:`` string
+        when the repository is missing.
     """
     try:
         regex = re.compile(query)
@@ -219,25 +294,39 @@ def search_text(
         return _error(RepoToolError(f"{repo_root!r} is not a directory."))
 
     matches: list[str] = []
+    total_chars = 0
+    oversized = False
+    budget_exceeded = False
     for relative in _iter_files(root, root, glob):
         try:
-            text = (root / relative).read_text(encoding="utf-8")
+            with (root / relative).open("r", encoding="utf-8") as handle:
+                for lineno, (line, long_line) in enumerate(
+                    _iter_lines(handle, MAX_MATCH_CHARS), start=1
+                ):
+                    if not regex.search(line):
+                        continue
+                    if long_line:
+                        oversized = True
+                    entry = f"{relative}:{lineno}: {line.strip()}"
+                    if total_chars + len(entry) + 1 > MAX_SEARCH_CHARS:
+                        budget_exceeded = True
+                        break
+                    matches.append(entry)
+                    total_chars += len(entry) + 1
+                    if len(matches) > MAX_SEARCH_MATCHES:
+                        break
         except OSError, UnicodeDecodeError:
             continue
-        for lineno, line in enumerate(text.splitlines(), start=1):
-            if regex.search(line):
-                matches.append(f"{relative}:{lineno}: {line.strip()}")
-                if len(matches) > MAX_SEARCH_MATCHES:
-                    break
-        if len(matches) > MAX_SEARCH_MATCHES:
+        if len(matches) > MAX_SEARCH_MATCHES or budget_exceeded:
             break
 
     if not matches:
         return f"No matches found for {query!r}."
-    truncated = len(matches) > MAX_SEARCH_MATCHES
-    matches = matches[:MAX_SEARCH_MATCHES]
-    if truncated:
+    if len(matches) > MAX_SEARCH_MATCHES:
+        matches = matches[:MAX_SEARCH_MATCHES]
         matches.append(f"... (truncated to {MAX_SEARCH_MATCHES} matches)")
+    elif budget_exceeded or oversized:
+        matches.append("... (truncated)")
     return "\n".join(matches)
 
 

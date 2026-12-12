@@ -8,8 +8,10 @@ import pytest
 
 from smart_ai.utils.repo_tools import (
     MAX_LIST_ENTRIES,
+    MAX_MATCH_CHARS,
     MAX_READ_CHARS,
     MAX_READ_LINES,
+    MAX_SEARCH_CHARS,
     MAX_SEARCH_MATCHES,
     REPO_TOOL_SCHEMAS,
     RepoToolError,
@@ -234,3 +236,54 @@ def test_build_repo_tool_executor_reports_invalid_calls(tmp_path: Path) -> None:
     assert executor("unknown", {}).startswith("Error:")
     assert executor("read_file", {"bogus": 1}).startswith("Error:")
     assert executor("search_text", {}).startswith("Error:")
+
+
+def test_list_files_skips_escaping_symlinks(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("x", encoding="utf-8")
+    (root / "link.txt").symlink_to(outside)
+    _write(root, "a.txt", "x")
+
+    assert list_files(repo_root=root).splitlines() == ["a.txt"]
+
+
+def test_list_files_keeps_internal_symlinks(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    _write(root, "target.txt", "x")
+    (root / "link.txt").symlink_to(root / "target.txt")
+
+    assert list_files(repo_root=root).splitlines() == ["link.txt", "target.txt"]
+
+
+def test_search_text_skips_escaping_symlinks(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("needle\n", encoding="utf-8")
+    (root / "link.txt").symlink_to(outside)
+    _write(root, "a.txt", "needle\n")
+
+    assert search_text("needle", repo_root=root).splitlines() == ["a.txt:1: needle"]
+
+
+def test_search_text_truncates_oversized_lines(tmp_path: Path) -> None:
+    _write(tmp_path, "min.js", "needle" + "x" * (MAX_MATCH_CHARS * 3) + "\n")
+
+    lines = search_text("needle", repo_root=tmp_path).splitlines()
+
+    assert lines[-1] == "... (truncated)"
+    assert len(lines[0].split(": ", 1)[1]) == MAX_MATCH_CHARS
+
+
+def test_search_text_caps_total_output(tmp_path: Path) -> None:
+    body = "\n".join("needle" + "x" * 250 for _ in range(MAX_SEARCH_MATCHES)) + "\n"
+    _write(tmp_path, "big.txt", body)
+
+    result = search_text("needle", repo_root=tmp_path)
+
+    assert result.endswith("... (truncated)")
+    assert "(truncated to" not in result
+    assert len(result) <= MAX_SEARCH_CHARS + len("\n... (truncated)") + 1
