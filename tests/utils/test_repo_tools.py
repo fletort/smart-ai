@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import signal
 from pathlib import Path
 
 import pytest
 
+from smart_ai.utils import repo_tools
 from smart_ai.utils.repo_tools import (
     MAX_LIST_ENTRIES,
     MAX_MATCH_CHARS,
     MAX_READ_CHARS,
     MAX_READ_LINES,
     MAX_SEARCH_CHARS,
+    MAX_SEARCH_LINE_CHARS,
     MAX_SEARCH_MATCHES,
     REPO_TOOL_SCHEMAS,
     RepoToolError,
@@ -321,3 +324,26 @@ def test_build_repo_tool_executor_handles_malformed_paths(tmp_path: Path) -> Non
 
     assert executor("read_file", {"path": "bad\x00name"}).startswith("Error:")
     assert executor("list_files", {"directory": "bad\x00dir"}).startswith("Error:")
+
+
+def test_search_text_reports_incomplete_coverage(tmp_path: Path) -> None:
+    _write(tmp_path, "min.js", "x" * (MAX_SEARCH_LINE_CHARS + 50) + "needle\n")
+
+    result = search_text("needle", repo_root=tmp_path)
+
+    assert "No matches found" in result
+    assert "incomplete" in result
+
+
+def test_search_text_aborts_on_regex_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if not hasattr(signal, "SIGALRM"):
+        pytest.skip("SIGALRM-based timeout is unavailable on this platform")
+    monkeypatch.setattr(repo_tools, "SEARCH_TIMEOUT_SECONDS", 0.5)
+    _write(tmp_path, "a.txt", "a" * 40 + "!\n")
+
+    result = search_text(r"(a+)+$", repo_root=tmp_path)
+
+    assert result.startswith("Error:")
+    assert "aborted" in result

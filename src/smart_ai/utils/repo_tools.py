@@ -25,9 +25,13 @@ import fnmatch
 import logging
 import os
 import re
+import signal
+import threading
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from itertools import islice
 from pathlib import Path
+from types import FrameType
 from typing import Any, TextIO
 
 logger = logging.getLogger(__name__)
@@ -58,6 +62,11 @@ MAX_SEARCH_MATCHES = 50
 MAX_MATCH_CHARS = 400
 #: Maximum characters returned across all matches by :func:`search_text`.
 MAX_SEARCH_CHARS = 12_000
+#: Maximum characters read from a single physical line during a search; longer
+#: lines are skipped and reported as incomplete coverage rather than scanned.
+MAX_SEARCH_LINE_CHARS = 10_000
+#: Wall-clock seconds allowed for a single :func:`search_text` evaluation.
+SEARCH_TIMEOUT_SECONDS = 10.0
 
 
 class RepoToolError(ValueError):
@@ -65,6 +74,15 @@ class RepoToolError(ValueError):
 
     The public tools catch this and return a human readable ``Error:`` string
     instead, so the model can recover without aborting the tool-calling loop.
+    """
+
+
+class RegexTimeoutError(RuntimeError):
+    """Raised when a search exceeds :data:`SEARCH_TIMEOUT_SECONDS`.
+
+    Catastrophic regex backtracking (for example ``(a+)+$``) can run for an
+    unbounded time; the search timeout interrupts it so the tool stays
+    responsive.
     """
 
 
@@ -124,6 +142,35 @@ def _within_sandbox(root: Path, candidate: Path) -> bool:
     except OSError, ValueError:
         return False
     return _sandbox_error(root, resolved) is None
+
+
+@contextmanager
+def _search_deadline(seconds: float) -> Iterator[None]:
+    """Abort the guarded block after ``seconds`` using ``SIGALRM``.
+
+    The interrupt is installed only when the process can safely host it (a
+    POSIX ``SIGALRM`` exists and we run on the main thread); elsewhere the block
+    runs unbounded. ``SIGALRM`` interrupts the in-process C regex engine, so a
+    catastrophic pattern is stopped without a subprocess.
+
+    Raises:
+        RegexTimeoutError: If the guarded block outlives ``seconds``.
+    """
+    on_main_thread = threading.current_thread() is threading.main_thread()
+    if not hasattr(signal, "SIGALRM") or not on_main_thread:
+        yield
+        return
+
+    def _handle(_signum: int, _frame: FrameType | None) -> None:
+        raise RegexTimeoutError("regex search exceeded its time budget")
+
+    previous = signal.signal(signal.SIGALRM, _handle)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def _matches_pattern(relative: str, name: str, pattern: str | None) -> bool:
@@ -292,9 +339,12 @@ def search_text(
     Returns:
         ``path:line: content`` lines capped at :data:`MAX_SEARCH_MATCHES`
         matches and :data:`MAX_SEARCH_CHARS` characters, with a truncation
-        notice. Matching always runs against the full line; only the displayed
-        content is capped at :data:`MAX_MATCH_CHARS`. An ``Error:`` string is
-        returned when the repository is missing.
+        notice. Matching runs against the whole line; only the displayed content
+        is capped at :data:`MAX_MATCH_CHARS`. Lines longer than
+        :data:`MAX_SEARCH_LINE_CHARS` are skipped and reported as incomplete,
+        and the whole search is bounded by :data:`SEARCH_TIMEOUT_SECONDS`. An
+        ``Error:`` string is returned when the repository is missing or the
+        search times out.
     """
     try:
         regex = re.compile(query)
@@ -307,39 +357,64 @@ def search_text(
 
     matches: list[str] = []
     total_chars = 0
-    oversized = False
+    display_truncated = False
+    incomplete = False
     budget_exceeded = False
-    for relative in _iter_files(root, root, glob):
-        try:
-            with (root / relative).open("r", encoding="utf-8") as handle:
-                for lineno, raw_line in enumerate(handle, start=1):
-                    text = raw_line.rstrip("\r\n")
-                    if not regex.search(text):
-                        continue
-                    content = text.strip()
-                    if len(content) > MAX_MATCH_CHARS:
-                        content = content[:MAX_MATCH_CHARS]
-                        oversized = True
-                    entry = f"{relative}:{lineno}: {content}"
-                    if total_chars + len(entry) + 1 > MAX_SEARCH_CHARS:
-                        budget_exceeded = True
-                        break
-                    matches.append(entry)
-                    total_chars += len(entry) + 1
-                    if len(matches) > MAX_SEARCH_MATCHES:
-                        break
-        except OSError, UnicodeDecodeError:
-            continue
-        if len(matches) > MAX_SEARCH_MATCHES or budget_exceeded:
-            break
+    try:
+        with _search_deadline(SEARCH_TIMEOUT_SECONDS):
+            for relative in _iter_files(root, root, glob):
+                try:
+                    with (root / relative).open("r", encoding="utf-8") as handle:
+                        for lineno, (text, oversized_line) in enumerate(
+                            _iter_lines(handle, MAX_SEARCH_LINE_CHARS), start=1
+                        ):
+                            if oversized_line:
+                                incomplete = True
+                                continue
+                            if not regex.search(text):
+                                continue
+                            content = text.strip()
+                            if len(content) > MAX_MATCH_CHARS:
+                                content = content[:MAX_MATCH_CHARS]
+                                display_truncated = True
+                            entry = f"{relative}:{lineno}: {content}"
+                            if total_chars + len(entry) + 1 > MAX_SEARCH_CHARS:
+                                budget_exceeded = True
+                                break
+                            matches.append(entry)
+                            total_chars += len(entry) + 1
+                            if len(matches) > MAX_SEARCH_MATCHES:
+                                break
+                except OSError, UnicodeDecodeError:
+                    continue
+                if len(matches) > MAX_SEARCH_MATCHES or budget_exceeded:
+                    break
+    except RegexTimeoutError:
+        return _error(
+            RepoToolError(
+                f"search for {query!r} exceeded {SEARCH_TIMEOUT_SECONDS:g}s and "
+                "was aborted."
+            )
+        )
 
     if not matches:
-        return f"No matches found for {query!r}."
+        message = f"No matches found for {query!r}."
+        if incomplete:
+            message += (
+                " Coverage was incomplete: lines longer than "
+                f"{MAX_SEARCH_LINE_CHARS} characters were skipped."
+            )
+        return message
     if len(matches) > MAX_SEARCH_MATCHES:
         matches = matches[:MAX_SEARCH_MATCHES]
         matches.append(f"... (truncated to {MAX_SEARCH_MATCHES} matches)")
-    elif budget_exceeded or oversized:
+    elif budget_exceeded or display_truncated:
         matches.append("... (truncated)")
+    if incomplete:
+        matches.append(
+            f"... (incomplete: lines longer than {MAX_SEARCH_LINE_CHARS} "
+            "characters were skipped)"
+        )
     return "\n".join(matches)
 
 
