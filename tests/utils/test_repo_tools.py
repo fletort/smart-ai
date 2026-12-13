@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import signal
+import multiprocessing
 from pathlib import Path
 
 import pytest
@@ -338,9 +338,9 @@ def test_search_text_reports_incomplete_coverage(tmp_path: Path) -> None:
 def test_search_text_aborts_on_regex_timeout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if not hasattr(signal, "SIGALRM"):
-        pytest.skip("SIGALRM-based timeout is unavailable on this platform")
-    monkeypatch.setattr(repo_tools, "SEARCH_TIMEOUT_SECONDS", 0.5)
+    if not multiprocessing.get_all_start_methods():
+        pytest.skip("no multiprocessing start method is available")
+    monkeypatch.setattr(repo_tools, "SEARCH_TIMEOUT_SECONDS", 2.0)
     _write(tmp_path, "a.txt", "a" * 40 + "!\n")
 
     result = search_text(r"(a+)+$", repo_root=tmp_path)

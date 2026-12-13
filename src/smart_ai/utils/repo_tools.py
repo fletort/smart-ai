@@ -23,15 +23,12 @@ from __future__ import annotations
 
 import fnmatch
 import logging
+import multiprocessing
 import os
 import re
-import signal
-import threading
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
 from itertools import islice
 from pathlib import Path
-from types import FrameType
 from typing import Any, TextIO
 
 logger = logging.getLogger(__name__)
@@ -74,15 +71,6 @@ class RepoToolError(ValueError):
 
     The public tools catch this and return a human readable ``Error:`` string
     instead, so the model can recover without aborting the tool-calling loop.
-    """
-
-
-class RegexTimeoutError(RuntimeError):
-    """Raised when a search exceeds :data:`SEARCH_TIMEOUT_SECONDS`.
-
-    Catastrophic regex backtracking (for example ``(a+)+$``) can run for an
-    unbounded time; the search timeout interrupts it so the tool stays
-    responsive.
     """
 
 
@@ -144,33 +132,74 @@ def _within_sandbox(root: Path, candidate: Path) -> bool:
     return _sandbox_error(root, resolved) is None
 
 
-@contextmanager
-def _search_deadline(seconds: float) -> Iterator[None]:
-    """Abort the guarded block after ``seconds`` using ``SIGALRM``.
+def _process_context() -> Any:
+    """Return a multiprocessing context for the search worker.
 
-    The interrupt is installed only when the process can safely host it (a
-    POSIX ``SIGALRM`` exists and we run on the main thread); elsewhere the block
-    runs unbounded. ``SIGALRM`` interrupts the in-process C regex engine, so a
-    catastrophic pattern is stopped without a subprocess.
-
-    Raises:
-        RegexTimeoutError: If the guarded block outlives ``seconds``.
+    ``spawn`` is preferred because it starts a fresh, single-threaded
+    interpreter, avoiding the deadlocks and deprecation that forking a
+    multi-threaded parent entails; ``fork`` is only a last-resort fallback. The
+    context is resolved lazily, so importing this module never starts a process.
     """
-    on_main_thread = threading.current_thread() is threading.main_thread()
-    if not hasattr(signal, "SIGALRM") or not on_main_thread:
-        yield
-        return
+    methods = multiprocessing.get_all_start_methods()
+    return multiprocessing.get_context("spawn" if "spawn" in methods else "fork")
 
-    def _handle(_signum: int, _frame: FrameType | None) -> None:
-        raise RegexTimeoutError("regex search exceeded its time budget")
 
-    previous = signal.signal(signal.SIGALRM, _handle)
-    signal.setitimer(signal.ITIMER_REAL, seconds)
+def _search_worker(
+    connection: Any, query: str, glob: str | None, repo_root: str | Path
+) -> None:
+    """Run :func:`_run_search` in a child process and send back its result."""
     try:
-        yield
+        connection.send(("ok", _run_search(query, glob, repo_root)))
+    except Exception as exc:  # noqa: BLE001 - report any worker failure to the parent
+        connection.send(("error", str(exc)))
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous)
+        connection.close()
+
+
+def _search_with_timeout(
+    query: str, glob: str | None, repo_root: str | Path, timeout: float
+) -> str:
+    """Run :func:`_run_search` in a killable worker bounded by ``timeout``.
+
+    A catastrophic regex cannot be interrupted in-process, so the search runs in
+    a child process that is terminated once ``timeout`` elapses. This keeps the
+    parent's signal state untouched, unlike a process-global ``SIGALRM``. When a
+    worker cannot be started the search falls back to running inline.
+
+    Returns:
+        The search output, or a recoverable ``Error:`` string on timeout.
+    """
+    context = _process_context()
+    parent, child = context.Pipe(duplex=False)
+    process = context.Process(
+        target=_search_worker, args=(child, query, glob, repo_root), daemon=True
+    )
+    try:
+        process.start()
+    except OSError, RuntimeError:
+        parent.close()
+        child.close()
+        return _run_search(query, glob, repo_root)
+    child.close()
+    try:
+        if not parent.poll(timeout):
+            process.terminate()
+            return _error(
+                RepoToolError(
+                    f"search for {query!r} exceeded {timeout:g}s and was aborted."
+                )
+            )
+        status, payload = parent.recv()
+    except EOFError:
+        return _error(RepoToolError(f"search for {query!r} was aborted."))
+    finally:
+        parent.close()
+        if process.is_alive():
+            process.terminate()
+        process.join()
+    if status == "error":
+        return _error(RepoToolError(payload))
+    return payload
 
 
 def _matches_pattern(relative: str, name: str, pattern: str | None) -> bool:
@@ -323,28 +352,18 @@ def read_file(
     return selected
 
 
-def search_text(
+def _run_search(
     query: str,
-    glob: str | None = None,
-    repo_root: str | Path = ".",
+    glob: str | None,
+    repo_root: str | Path,
 ) -> str:
-    """Search ``query`` across the sandboxed text files of the repository.
+    """Scan the sandboxed repository and render the ``path:line: content`` hits.
 
-    Args:
-        query: A regular expression; an invalid pattern falls back to a literal
-            substring search so the model always gets deterministic results.
-        glob: Optional glob restricting the files scanned (for example ``*.py``).
-        repo_root: Repository root the search is sandboxed to.
-
-    Returns:
-        ``path:line: content`` lines capped at :data:`MAX_SEARCH_MATCHES`
-        matches and :data:`MAX_SEARCH_CHARS` characters, with a truncation
-        notice. Matching runs against the whole line; only the displayed content
-        is capped at :data:`MAX_MATCH_CHARS`. Lines longer than
-        :data:`MAX_SEARCH_LINE_CHARS` are skipped and reported as incomplete,
-        and the whole search is bounded by :data:`SEARCH_TIMEOUT_SECONDS`. An
-        ``Error:`` string is returned when the repository is missing or the
-        search times out.
+    Matching runs against the whole physical line; only the displayed content is
+    capped at :data:`MAX_MATCH_CHARS`. Lines longer than
+    :data:`MAX_SEARCH_LINE_CHARS` are skipped and reported as incomplete rather
+    than matched as a truncated prefix. This core never installs process-global
+    state; :func:`search_text` runs it inside a killable worker.
     """
     try:
         regex = re.compile(query)
@@ -360,42 +379,33 @@ def search_text(
     display_truncated = False
     incomplete = False
     budget_exceeded = False
-    try:
-        with _search_deadline(SEARCH_TIMEOUT_SECONDS):
-            for relative in _iter_files(root, root, glob):
-                try:
-                    with (root / relative).open("r", encoding="utf-8") as handle:
-                        for lineno, (text, oversized_line) in enumerate(
-                            _iter_lines(handle, MAX_SEARCH_LINE_CHARS), start=1
-                        ):
-                            if oversized_line:
-                                incomplete = True
-                                continue
-                            if not regex.search(text):
-                                continue
-                            content = text.strip()
-                            if len(content) > MAX_MATCH_CHARS:
-                                content = content[:MAX_MATCH_CHARS]
-                                display_truncated = True
-                            entry = f"{relative}:{lineno}: {content}"
-                            if total_chars + len(entry) + 1 > MAX_SEARCH_CHARS:
-                                budget_exceeded = True
-                                break
-                            matches.append(entry)
-                            total_chars += len(entry) + 1
-                            if len(matches) > MAX_SEARCH_MATCHES:
-                                break
-                except OSError, UnicodeDecodeError:
-                    continue
-                if len(matches) > MAX_SEARCH_MATCHES or budget_exceeded:
-                    break
-    except RegexTimeoutError:
-        return _error(
-            RepoToolError(
-                f"search for {query!r} exceeded {SEARCH_TIMEOUT_SECONDS:g}s and "
-                "was aborted."
-            )
-        )
+    for relative in _iter_files(root, root, glob):
+        try:
+            with (root / relative).open("r", encoding="utf-8") as handle:
+                for lineno, (text, oversized_line) in enumerate(
+                    _iter_lines(handle, MAX_SEARCH_LINE_CHARS), start=1
+                ):
+                    if oversized_line:
+                        incomplete = True
+                        continue
+                    if not regex.search(text):
+                        continue
+                    content = text.strip()
+                    if len(content) > MAX_MATCH_CHARS:
+                        content = content[:MAX_MATCH_CHARS]
+                        display_truncated = True
+                    entry = f"{relative}:{lineno}: {content}"
+                    if total_chars + len(entry) + 1 > MAX_SEARCH_CHARS:
+                        budget_exceeded = True
+                        break
+                    matches.append(entry)
+                    total_chars += len(entry) + 1
+                    if len(matches) > MAX_SEARCH_MATCHES:
+                        break
+        except OSError, UnicodeDecodeError:
+            continue
+        if len(matches) > MAX_SEARCH_MATCHES or budget_exceeded:
+            break
 
     if not matches:
         message = f"No matches found for {query!r}."
@@ -416,6 +426,36 @@ def search_text(
             "characters were skipped)"
         )
     return "\n".join(matches)
+
+
+def search_text(
+    query: str,
+    glob: str | None = None,
+    repo_root: str | Path = ".",
+) -> str:
+    """Search ``query`` across the sandboxed text files of the repository.
+
+    The scan runs in a killable worker bounded by :data:`SEARCH_TIMEOUT_SECONDS`,
+    so a catastrophic regex (for example ``(a+)+$``) cannot stall the workflow; a
+    timeout yields a recoverable ``Error:`` string instead of hijacking the
+    process-global signal state.
+
+    Args:
+        query: A regular expression; an invalid pattern falls back to a literal
+            substring search so the model always gets deterministic results.
+        glob: Optional glob restricting the files scanned (for example ``*.py``).
+        repo_root: Repository root the search is sandboxed to.
+
+    Returns:
+        ``path:line: content`` lines capped at :data:`MAX_SEARCH_MATCHES`
+        matches and :data:`MAX_SEARCH_CHARS` characters, with a truncation
+        notice. Matching runs against the whole line; only the displayed content
+        is capped at :data:`MAX_MATCH_CHARS`. Lines longer than
+        :data:`MAX_SEARCH_LINE_CHARS` are skipped and reported as incomplete. An
+        ``Error:`` string is returned when the repository is missing or the
+        search times out.
+    """
+    return _search_with_timeout(query, glob, repo_root, SEARCH_TIMEOUT_SECONDS)
 
 
 #: OpenAI-compatible declarations of the read-only repository tools.
