@@ -347,3 +347,32 @@ def test_search_text_aborts_on_regex_timeout(
 
     assert result.startswith("Error:")
     assert "aborted" in result
+
+
+def test_search_text_reports_error_when_worker_fails_to_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Connection:
+        def close(self) -> None:
+            pass
+
+    class _Process:
+        def start(self) -> None:
+            raise RuntimeError("cannot start")
+
+    class _Context:
+        def Pipe(
+            self, *_args: object, **_kwargs: object
+        ) -> tuple[_Connection, _Connection]:
+            return _Connection(), _Connection()
+
+        def Process(self, *_args: object, **_kwargs: object) -> _Process:
+            return _Process()
+
+    monkeypatch.setattr(repo_tools, "_process_context", _Context)
+    _write(tmp_path, "a.txt", "needle\n")
+
+    result = search_text("needle", repo_root=tmp_path)
+
+    assert result.startswith("Error:")
+    assert "worker" in result

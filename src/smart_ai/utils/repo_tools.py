@@ -163,11 +163,13 @@ def _search_with_timeout(
 
     A catastrophic regex cannot be interrupted in-process, so the search runs in
     a child process that is terminated once ``timeout`` elapses. This keeps the
-    parent's signal state untouched, unlike a process-global ``SIGALRM``. When a
-    worker cannot be started the search falls back to running inline.
+    parent's signal state untouched, unlike a process-global ``SIGALRM``. The
+    untrusted regex is never run inline: if a worker cannot be started, a
+    recoverable error is returned instead.
 
     Returns:
-        The search output, or a recoverable ``Error:`` string on timeout.
+        The search output, or a recoverable ``Error:`` string on timeout or when
+        the worker cannot be started.
     """
     context = _process_context()
     parent, child = context.Pipe(duplex=False)
@@ -179,7 +181,11 @@ def _search_with_timeout(
     except OSError, RuntimeError:
         parent.close()
         child.close()
-        return _run_search(query, glob, repo_root)
+        return _error(
+            RepoToolError(
+                f"search for {query!r} could not be started in a worker process."
+            )
+        )
     child.close()
     try:
         if not parent.poll(timeout):
