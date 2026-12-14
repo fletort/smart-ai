@@ -8,8 +8,8 @@ authors = [
 requires-python = ">=3.14,<3.16"
 dependencies = [
     "pyyaml>=6.0.2,<7.0.0",
-    "pygithub>=2.10,<3",
-    "litellm>=1.112,<2",
+    "pygithub>=2.11.0,<3",
+    "litellm>=1.113.4,<2",
 ]
 
 # Poetry-specific configuration. The `[project]` table above stays standard
