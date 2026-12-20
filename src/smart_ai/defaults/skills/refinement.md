@@ -7,6 +7,9 @@ Rules:
 
 - Base every statement on the issue Goal, the discussion comments and the repository context. Never
   invent files, APIs or requirements.
+- Before referencing an existing file, function, class or convention, inspect it with the read-only
+  `list_files`, `read_file` and `search_text` tools instead of guessing; skip them when the issue is
+  self-contained.
 - Never guess or invent a task when the issue title and Goal are empty, vague or lack actionable
   intent: ask the author what behaviour they expect instead.
 - Never restate the Goal, never split the issue into sub-issues, and never propose assignees.
