@@ -29,7 +29,12 @@ from smart_ai.utils.config_loader import (
     resolve_template,
 )
 from smart_ai.utils.github_client import GitHubClient
-from smart_ai.utils.llm_client import BaseLLMClient, get_llm_client
+from smart_ai.utils.llm_client import (
+    DEFAULT_MAX_TOOL_TURNS,
+    BaseLLMClient,
+    get_llm_client,
+)
+from smart_ai.utils.repo_tools import build_repo_tool_executor
 
 logger = logging.getLogger(__name__)
 
@@ -241,6 +246,28 @@ def _resolve_min_goal_chars(refinement_config: dict[str, Any]) -> int:
             MIN_GOAL_CHARS,
         )
         return MIN_GOAL_CHARS
+    return value
+
+
+def _resolve_max_tool_turns(refinement_config: dict[str, Any]) -> int:
+    """Return a validated ``refinement.max_tool_turns`` bound.
+
+    Falls back to :data:`~smart_ai.utils.llm_client.DEFAULT_MAX_TOOL_TURNS` when
+    the configured value is missing or is not a strictly positive integer (a
+    string, ``null``, boolean, float, zero or negative). This keeps a malformed
+    override from disabling the bounded tool loop, capping it at zero turns, or
+    raising while the loop is wired.
+    """
+    if "max_tool_turns" not in refinement_config:
+        return DEFAULT_MAX_TOOL_TURNS
+    value = refinement_config["max_tool_turns"]
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        logger.warning(
+            "Ignoring invalid refinement.max_tool_turns=%r; using the default %d.",
+            value,
+            DEFAULT_MAX_TOOL_TURNS,
+        )
+        return DEFAULT_MAX_TOOL_TURNS
     return value
 
 
@@ -740,13 +767,16 @@ def run_refinement(
     min_goal_chars = _resolve_min_goal_chars(refinement_config)
     if has_actionable_intent(title, goal, comments, min_goal_chars):
         llm = llm_client or get_llm_client(llm_config)
+        max_tool_turns = _resolve_max_tool_turns(refinement_config)
         logger.info(
-            "Refining issue #%s (model=%s, template=%s).",
+            "Refining issue #%s (model=%s, template=%s, max_tool_turns=%d).",
             issue_number,
             llm_config.get("model"),
             refinement_config.get("template", "default"),
+            max_tool_turns,
         )
-        response = llm.generate(
+        tools, tool_executor = build_repo_tool_executor(repo_root)
+        response = llm.generate_with_tools(
             build_system_prompt(headings, resolve_skill(SKILL_REFINEMENT, repo_root)),
             build_user_prompt(
                 goal=goal,
@@ -757,6 +787,9 @@ def run_refinement(
                 previous_questions=previous_questions,
                 spec_heading=headings.spec,
             ),
+            tools,
+            tool_executor,
+            max_turns=max_tool_turns,
         )
         try:
             result = parse_refinement_response(
