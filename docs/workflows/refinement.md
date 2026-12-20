@@ -12,13 +12,15 @@ clarification loop, and the design decisions taken while building the workflow.
 For a labelled issue, the workflow:
 
 1. gathers repository context (file tree and `AGENTS.md`) and the full issue discussion;
-2. asks the configured LLM to draft a `## Technical Specification` ending with an
+2. hands the model a bounded, read-only tool loop (`list_files`, `read_file`, `search_text`) so it
+   can inspect existing modules, signatures and conventions before drafting;
+3. asks the configured LLM to draft a `## Technical Specification` ending with an
    `ESTIMATED_SIZE: <XS|S|M|L|XL|XXL>` footer, or a `## Open Questions` section ending with
    `NEEDS_CLARIFICATION: true`;
-3. upserts the generated section into the issue body, preserving the original `## Goal` and any
+4. upserts the generated section into the issue body, preserving the original `## Goal` and any
    human-authored content;
-4. applies the matching `size:*` label when a valid estimate is produced;
-5. transitions the issue to `status:needs-triage` or `status:needs-human-review`.
+5. applies the matching `size:*` label when a valid estimate is produced;
+6. transitions the issue to `status:needs-triage` or `status:needs-human-review`.
 
 The workflow never splits an issue into sub-issues and never touches assignees.
 
@@ -59,14 +61,15 @@ override need to be declared, and a repository without `.smartai/` runs on the d
 
 ### `refinement`
 
-| Key                             | Default                      | Description                                                                                                                                                                                                                                                    |
-| ------------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `refinement.auto_approve`       | `false`                      | When `true`, a specification with no open questions skips manual review and goes straight to `status:needs-triage`. Sizing is opportunistic and does not gate the transition. Only the literal boolean `true` enables it.                                      |
-| `refinement.template`           | `default`                    | Template mode: `default` (bundled template), `free` (no template), or a path to a custom template file such as `.smartai/templates/technical_spec.md`.                                                                                                         |
-| `refinement.min_goal_chars`     | `15`                         | Minimum non-whitespace characters of intent (title + `## Goal`) required before the model is asked to draft a spec. Below it, with an empty discussion, the issue is routed to `status:needs-human-review` with `## Open Questions` instead of a guessed spec. |
-| `refinement.headings.goal`      | `## Goal`                    | Heading that delimits the issue intent section.                                                                                                                                                                                                                |
-| `refinement.headings.spec`      | `## Technical Specification` | Fallback heading for the generated specification; the resolved template's first H2 takes precedence.                                                                                                                                                           |
-| `refinement.headings.questions` | `## Open Questions`          | Heading of the generated clarification section.                                                                                                                                                                                                                |
+| Key                             | Default                      | Description                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `refinement.auto_approve`       | `false`                      | When `true`, a specification with no open questions skips manual review and goes straight to `status:needs-triage`. Sizing is opportunistic and does not gate the transition. Only the literal boolean `true` enables it.                                                                                                                                                            |
+| `refinement.template`           | `default`                    | Template mode: `default` (bundled template), `free` (no template), or a path to a custom template file such as `.smartai/templates/technical_spec.md`.                                                                                                                                                                                                                               |
+| `refinement.min_goal_chars`     | `15`                         | Minimum non-whitespace characters of intent (title + `## Goal`) required before the model is asked to draft a spec. Below it, with an empty discussion, the issue is routed to `status:needs-human-review` with `## Open Questions` instead of a guessed spec.                                                                                                                       |
+| `refinement.max_tool_turns`     | `6`                          | Maximum number of read-only tool-calling turns (`list_files`, `read_file`, `search_text`) the model may take to inspect the repository before it must answer. Once the bound is reached the loop forces a tool-free answer, so a runaway model cannot burn the token budget. A missing or malformed value (non-integer, boolean, float, zero or negative) falls back to the default. |
+| `refinement.headings.goal`      | `## Goal`                    | Heading that delimits the issue intent section.                                                                                                                                                                                                                                                                                                                                      |
+| `refinement.headings.spec`      | `## Technical Specification` | Fallback heading for the generated specification; the resolved template's first H2 takes precedence.                                                                                                                                                                                                                                                                                 |
+| `refinement.headings.questions` | `## Open Questions`          | Heading of the generated clarification section.                                                                                                                                                                                                                                                                                                                                      |
 
 ## Skills
 
@@ -92,9 +95,11 @@ logs a warning when a resolved skill exceeds it.
 
 Skill behaviour is regression-tested with [Promptfoo](https://www.promptfoo.dev), a development-only
 harness declared as an npm dev dependency and never as a Python runtime dependency. The suite in
-`promptfoo/promptfooconfig.yaml` loads the bundled skill directly and checks both a clear issue (a
-specification ending with `ESTIMATED_SIZE`) and an ambiguous or empty issue (`## Open Questions`
-with `NEEDS_CLARIFICATION: true`):
+`promptfoo/promptfooconfig.yaml` loads the bundled skill directly, exposes the read-only
+`list_files`/`read_file`/`search_text` tools on the codebase-grounded test, and checks a
+codebase-grounded issue (the model must call a read-only tool, asserted on the emitted tool name), a
+clear self-contained issue (a specification ending with `ESTIMATED_SIZE`), and an ambiguous or empty
+issue (`## Open Questions` with `NEEDS_CLARIFICATION: true`):
 
 ```bash
 export OPENROUTER_API_KEY=sk-or-...
@@ -248,3 +253,13 @@ instead of racing on the issue body and its labels; an in-progress mutation is n
   concise, self-contained title (e.g. `Fix typo in README.md`) still clears the bar and is refined.
   A missing or malformed `min_goal_chars` (non-integer, boolean, negative or `null`) falls back to
   the default with a warning, so a bad override can never break the run.
+- The model is given a bounded, read-only tool loop: `run_refinement` builds the
+  `(schemas, executor)` pair with `build_repo_tool_executor(repo_root)` and calls
+  `generate_with_tools(..., max_turns=refinement.max_tool_turns)`. The executor is sandboxed to the
+  repository root, so the model can confirm real paths, signatures and conventions before drafting.
+  `search_text` runs its scan in a short-lived, killable worker process bounded by a timeout, so a
+  model-supplied catastrophic regex cannot stall the workflow; the executor signature is unchanged,
+  making the subprocess transparent to the loop.
+- `refinement.max_tool_turns` is validated like `min_goal_chars`: a missing or malformed value
+  (non-integer, boolean, float, zero or negative) falls back to the default (`6`) with a warning, so
+  a bad override can neither disable the tool loop nor raise while it is wired.

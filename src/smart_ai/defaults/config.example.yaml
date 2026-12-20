@@ -32,6 +32,13 @@ refinement:
   # clears the bar; an empty or vague issue does not. A missing or malformed
   # value (non-integer, boolean or negative) falls back to the default.
   min_goal_chars: 15
+  # Maximum number of read-only tool-calling turns the model may take to
+  # inspect the repository (`list_files`, `read_file`, `search_text`) before it
+  # must answer. Each turn runs one or more tool calls; once the bound is
+  # reached the loop forces a tool-free answer, so a runaway model cannot burn
+  # the token budget. A missing or malformed value (non-integer, boolean,
+  # float, zero or negative) falls back to the default.
+  max_tool_turns: 6
   # Section headings used to locate and produce sections in the issue body.
   # `goal` is the input convention for the issue intent; `questions` titles the
   # generated clarification section. `spec` is only a fallback: when a template

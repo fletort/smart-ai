@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +12,7 @@ import pytest
 import respx
 
 from smart_ai.utils.config_loader import load_bundled_defaults
-from smart_ai.utils.llm_client import BaseLLMClient
+from smart_ai.utils.llm_client import DEFAULT_MAX_TOOL_TURNS, BaseLLMClient
 from smart_ai.workflows import refinement
 from smart_ai.workflows.refinement import (
     EMPTY_GOAL_QUESTIONS,
@@ -27,6 +28,7 @@ from smart_ai.workflows.refinement import (
     EmptyRefinementError,
     RefinementHeadings,
     RefinementOutcome,
+    _resolve_max_tool_turns,
     _resolve_min_goal_chars,
     build_system_prompt,
     build_user_prompt,
@@ -100,14 +102,31 @@ class FakeGitHubClient:
 
 
 class RecordingLLMClient(BaseLLMClient):
-    """LLM stub returning a canned answer and recording the prompts."""
+    """LLM stub returning a canned answer and recording the tool-enabled call."""
 
     def __init__(self, response: str) -> None:
         self.response = response
         self.calls: list[tuple[str, str]] = []
+        self.tools: list[dict[str, Any]] = []
+        self.tool_executor: Callable[[str, dict[str, Any]], str] | None = None
+        self.max_turns: list[int] = []
 
     def generate(self, system_prompt: str, user_prompt: str) -> str:
         self.calls.append((system_prompt, user_prompt))
+        return self.response
+
+    def generate_with_tools(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        tools: list[dict[str, Any]],
+        tool_executor: Callable[[str, dict[str, Any]], str],
+        max_turns: int = DEFAULT_MAX_TOOL_TURNS,
+    ) -> str:
+        self.calls.append((system_prompt, user_prompt))
+        self.tools = tools
+        self.tool_executor = tool_executor
+        self.max_turns.append(max_turns)
         return self.response
 
 
@@ -1147,3 +1166,94 @@ def test_resolve_min_goal_chars_validates(value: Any, expected: int) -> None:
 
 def test_resolve_min_goal_chars_defaults_when_absent() -> None:
     assert _resolve_min_goal_chars({}) == MIN_GOAL_CHARS
+
+
+def test_run_refinement_wires_read_only_repo_tools(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "mod.py").write_text("x = 1\n", encoding="utf-8")
+    github = FakeGitHubClient(_issue())
+    llm = RecordingLLMClient(SPEC_RESPONSE)
+
+    run_refinement(5, repo_root=tmp_path, github_client=github, llm_client=llm)
+
+    assert [tool["function"]["name"] for tool in llm.tools] == [
+        "list_files",
+        "read_file",
+        "search_text",
+    ]
+    assert llm.tool_executor is not None
+    # The executor is bound to repo_root, so the model can actually inspect it.
+    assert llm.tool_executor("list_files", {}) == "src/mod.py"
+    assert llm.tool_executor("read_file", {"path": "src/mod.py"}) == "x = 1"
+
+
+def test_run_refinement_passes_default_max_tool_turns(tmp_path: Path) -> None:
+    github = FakeGitHubClient(_issue())
+    llm = RecordingLLMClient(SPEC_RESPONSE)
+
+    run_refinement(5, repo_root=tmp_path, github_client=github, llm_client=llm)
+
+    assert llm.max_turns == [DEFAULT_MAX_TOOL_TURNS]
+
+
+def test_run_refinement_respects_max_tool_turns_config(tmp_path: Path) -> None:
+    _write_config(tmp_path, "refinement:\n  max_tool_turns: 3\n")
+    github = FakeGitHubClient(_issue())
+    llm = RecordingLLMClient(SPEC_RESPONSE)
+
+    run_refinement(5, repo_root=tmp_path, github_client=github, llm_client=llm)
+
+    assert llm.max_turns == [3]
+
+
+def test_run_refinement_invalid_max_tool_turns_falls_back(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _write_config(tmp_path, "refinement:\n  max_tool_turns: 0\n")
+    github = FakeGitHubClient(_issue())
+    llm = RecordingLLMClient(SPEC_RESPONSE)
+
+    with caplog.at_level(logging.WARNING):
+        outcome = run_refinement(
+            5, repo_root=tmp_path, github_client=github, llm_client=llm
+        )
+
+    assert llm.max_turns == [DEFAULT_MAX_TOOL_TURNS]
+    assert "max_tool_turns" in caplog.text
+    assert outcome.needs_clarification is False
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, DEFAULT_MAX_TOOL_TURNS),
+        (True, DEFAULT_MAX_TOOL_TURNS),
+        ("6", DEFAULT_MAX_TOOL_TURNS),
+        (0, DEFAULT_MAX_TOOL_TURNS),
+        (-1, DEFAULT_MAX_TOOL_TURNS),
+        (2.5, DEFAULT_MAX_TOOL_TURNS),
+        (1, 1),
+        (9, 9),
+    ],
+)
+def test_resolve_max_tool_turns_validates(value: Any, expected: int) -> None:
+    assert _resolve_max_tool_turns({"max_tool_turns": value}) == expected
+
+
+def test_resolve_max_tool_turns_defaults_when_absent() -> None:
+    assert _resolve_max_tool_turns({}) == DEFAULT_MAX_TOOL_TURNS
+
+
+def test_default_max_tool_turns_matches_bundled_config() -> None:
+    bundled = load_bundled_defaults()["refinement"]
+
+    assert bundled["max_tool_turns"] == DEFAULT_MAX_TOOL_TURNS
+
+
+def test_system_prompt_instructs_read_only_inspection() -> None:
+    prompt = build_system_prompt()
+
+    assert "list_files" in prompt
+    assert "read_file" in prompt
+    assert "search_text" in prompt
+    assert len(prompt.splitlines()) < 50
